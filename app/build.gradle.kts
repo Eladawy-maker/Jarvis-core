@@ -12,12 +12,31 @@ android {
         applicationId = "com.jarvis.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+
+        // Free Edge-TTS voice (a voicebox-render service you own, or any
+        // compatible /speak endpoint). Both values are opt-in and never
+        // committed: they come from CI secrets or environment variables. With
+        // no URL the app never calls a third party and stays on Android TTS.
+        val voiceboxUrl =
+            (findProperty("VOICEBOX_URL") as String?)
+                ?: System.getenv("VOICEBOX_URL")
+                ?: ""
+
+        val voiceboxToken =
+            (findProperty("VOICEBOX_TOKEN") as String?)
+                ?: System.getenv("VOICEBOX_TOKEN")
+                ?: ""
+
+        buildConfigField("String", "VOICEBOX_URL", "\"$voiceboxUrl\"")
+        buildConfigField("String", "VOICEBOX_TOKEN", "\"$voiceboxToken\"")
+        buildConfigField("String", "VOICEBOX_VOICE", "\"ar-EG-ShakirNeural\"")
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

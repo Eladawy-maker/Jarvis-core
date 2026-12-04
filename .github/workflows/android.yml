@@ -29,6 +29,11 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Android Debug APK
+        # The free Edge-TTS voice needs the voicebox token. When the repository
+        # secret is missing the build still works and the app uses Android TTS.
+        env:
+          VOICEBOX_URL: ${{ secrets.VOICEBOX_URL }}
+          VOICEBOX_TOKEN: ${{ secrets.VOICEBOX_TOKEN }}
         run: gradle assembleDebug
 
       - name: Upload APK

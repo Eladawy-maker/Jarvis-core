@@ -89,6 +89,36 @@ class MainActivity : ComponentActivity() {
     private val serverUrl =
         "https://jarvis-ai-server.astrogame373.workers.dev/chat"
 
+    // Free voice: Edge-TTS through the user's own voicebox-render service.
+    // The token comes from the build (CI secret or a local env var), never
+    // from the repository.
+    private val voiceboxUrl = BuildConfig.VOICEBOX_URL.trimEnd('/')
+    private val voiceboxToken = BuildConfig.VOICEBOX_TOKEN
+    private val voiceboxVoice = BuildConfig.VOICEBOX_VOICE
+
+    private val voiceExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var voiceboxStatus = 0
+
+    private var voiceboxWarningShown = false
+
+    private companion object {
+        /**
+         * Sent with every conversation turn so the model stops claiming it has
+         * no permission: the app does have device actions, it just runs them
+         * itself before the text ever reaches the server.
+         */
+        const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
+
+        const val DEVICE_CAPABILITIES_NOTE =
+            "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
+                "فتح الكاميرا، الإعدادات، الواي فاي، البلوتوث، المنبه، الخرايط، يوتيوب، واتساب، " +
+                "البحث، الاتصال، المتصفح، فتح أي تطبيق بالاسم، الصوت، البطارية، الوقت. " +
+                "لو الطلب محتاج حاجة مش في القايمة دي، قول إنها مش مدعومة في النسخة الحالية، " +
+                "ومتقولش إنك مش معاك صلاحية.)"
+    }
+
     private val listenRunnable = Runnable {
         startListening()
     }
@@ -121,6 +151,7 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = android.graphics.Color.BLACK
 
         initializeTextToSpeech()
+        warmUpVoicebox()
 
         setContent {
             MaterialTheme {
@@ -149,60 +180,114 @@ class MainActivity : ComponentActivity() {
 
     private fun initializeTextToSpeech() {
 
-        textToSpeech = TextToSpeech(this) { status ->
+        // The init callback can fire before the constructor returns, so the
+        // real setup runs after this method has assigned textToSpeech.
+        val listener = TextToSpeech.OnInitListener { status ->
+            handler.post { onTextToSpeechReady(status) }
+        }
 
-            if (status == TextToSpeech.SUCCESS) {
+        // Prefer Google's engine: on phones that ship another TTS engine the
+        // default voice is the robotic one.
+        textToSpeech = if (hasGoogleTtsEngine()) {
+            TextToSpeech(this, listener, GOOGLE_TTS_ENGINE)
+        } else {
+            TextToSpeech(this, listener)
+        }
+    }
 
-                val result = textToSpeech?.setLanguage(
-                    Locale("ar", "EG")
-                )
+    private fun onTextToSpeechReady(status: Int) {
 
-                ttsReady =
-                    result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
+        if (status != TextToSpeech.SUCCESS) {
+            ttsReady = false
+            return
+        }
 
-                textToSpeech?.setSpeechRate(0.95f)
-                textToSpeech?.setPitch(0.95f)
+        configureTextToSpeech()
 
-                textToSpeech?.setOnUtteranceProgressListener(
-                    object : UtteranceProgressListener() {
+        textToSpeech?.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
 
-                        override fun onStart(utteranceId: String?) {
-                            runOnUiThread {
-                                if (!destroyed) {
-                                    speechInProgress = true
-                                    jarvisState = JarvisState.SPEAKING
-                                }
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
-                        }
-
-                        override fun onError(
-                            utteranceId: String?,
-                            errorCode: Int
-                        ) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
+                override fun onStart(utteranceId: String?) {
+                    runOnUiThread {
+                        if (!destroyed) {
+                            speechInProgress = true
+                            jarvisState = JarvisState.SPEAKING
                         }
                     }
-                )
-            } else {
-                ttsReady = false
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
+
+                override fun onError(
+                    utteranceId: String?,
+                    errorCode: Int
+                ) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
             }
+        )
+    }
+
+    private fun hasGoogleTtsEngine(): Boolean {
+        return try {
+            packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+            true
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
         }
+    }
+
+    /** Arabic first, then the best available ar voice on the device. */
+    private fun configureTextToSpeech() {
+
+        val tts = textToSpeech ?: return
+
+        var result = tts.setLanguage(Locale("ar", "EG"))
+
+        if (result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            result = tts.setLanguage(Locale("ar"))
+        }
+
+        ttsReady =
+            result != TextToSpeech.LANG_MISSING_DATA &&
+            result != TextToSpeech.LANG_NOT_SUPPORTED
+
+        try {
+            val arabicVoices = tts.voices?.filter { it.locale.language == "ar" }
+
+            val preferred = arabicVoices?.firstOrNull {
+                it.locale.country.equals("EG", ignoreCase = true) &&
+                    !it.isNetworkConnectionRequired
+            } ?: arabicVoices?.firstOrNull {
+                it.locale.country.equals("EG", ignoreCase = true)
+            } ?: arabicVoices?.firstOrNull {
+                it.locale.country.equals("SA", ignoreCase = true)
+            }
+
+            if (preferred != null) {
+                tts.voice = preferred
+            }
+        } catch (e: Exception) {
+            // Keep the language default.
+        }
+
+        tts.setSpeechRate(0.98f)
+        tts.setPitch(1.0f)
     }
 
     private fun speakFallback(text: String) {
@@ -362,13 +447,13 @@ class MainActivity : ComponentActivity() {
                             )
 
                             if (actionReply != null) {
-                                sendToServer(
-                                    "المستخدم قال: $spokenText. " +
-                                    "تم تنفيذ الأمر على الهاتف: $actionReply. " +
-                                    "رد عليه بتأكيد مختصر وطبيعي باللهجة المصرية."
-                                )
+                                // The phone did it. Confirm right away, even
+                                // with no network.
+                                speakText(actionReply)
                             } else {
-                                sendToServer(spokenText)
+                                sendToServer(
+                                    spokenText + "\n\n" + DEVICE_CAPABILITIES_NOTE
+                                )
                             }
                         } else {
                             scheduleListening(500L)
@@ -627,42 +712,155 @@ class MainActivity : ComponentActivity() {
 
     private fun handleServerReply(reply: ServerReply) {
 
-        if (reply.audioBase64.isBlank()) {
+        if (reply.audioBase64.isNotBlank()) {
 
-            val reason = reply.audioError.ifBlank {
-                "السيرفر لم يرسل ملف الصوت."
+            try {
+
+                val audioBytes = Base64.decode(
+                    reply.audioBase64,
+                    Base64.DEFAULT
+                )
+
+                if (audioBytes.isNotEmpty()) {
+                    playJarvisAudio(
+                        audioBytes,
+                        reply.audioMimeType,
+                        reply.text
+                    )
+                    return
+                }
+
+            } catch (e: Exception) {
+                // Fall through to the free voice.
             }
+        }
 
-            showMessage("مشكلة صوت ElevenLabs: ${reason.take(180)}")
+        speakText(reply.text)
+    }
 
-            speakFallback(reply.text)
+    // ==============================
+    // VOICE OUT: ELEVENLABS -> VOICEBOX -> ANDROID TTS
+    // ==============================
+
+    /**
+     * Speaks text with the free Edge-TTS service when it is configured, and
+     * falls back to Android TTS when it is not or when it fails.
+     */
+    private fun speakText(text: String) {
+
+        if (text.isBlank()) {
+            showMessage("السيرفر لم يرجع ردًا.")
+            finishSpeaking()
             return
         }
 
-        try {
+        if (voiceboxUrl.isBlank() || voiceboxToken.isBlank()) {
+            speakFallback(text)
+            return
+        }
 
-            val audioBytes = Base64.decode(
-                reply.audioBase64,
-                Base64.DEFAULT
+        requestVoiceboxAudio(text)
+    }
+
+    private fun requestVoiceboxAudio(text: String) {
+
+        voiceExecutor.execute {
+
+            val audioBytes = fetchVoiceboxAudio(text)
+
+            runOnUiThread {
+
+                if (destroyed) return@runOnUiThread
+
+                if (audioBytes != null && audioBytes.isNotEmpty()) {
+                    playJarvisAudio(audioBytes, "audio/mpeg", text)
+                } else {
+                    if (!voiceboxWarningShown && voiceboxStatus in listOf(401, 503)) {
+                        voiceboxWarningShown = true
+                        showMessage(
+                            "صوت voicebox مش متظبط (HTTP $voiceboxStatus) - هستخدم صوت الأندرويد."
+                        )
+                    }
+                    speakFallback(text)
+                }
+            }
+        }
+    }
+
+    private fun fetchVoiceboxAudio(text: String): ByteArray? {
+
+        var connection: HttpURLConnection? = null
+
+        return try {
+
+            connection =
+                URL("$voiceboxUrl/speak").openConnection() as HttpURLConnection
+
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 45000
+            connection.doOutput = true
+            connection.useCaches = false
+
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json; charset=UTF-8"
             )
 
-            if (audioBytes.isEmpty()) {
-                throw Exception("ملف الصوت وصل فارغًا.")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("x-api-key", voiceboxToken)
+
+            val requestBody = JSONObject()
+                .put("text", text.take(2000))
+                .put("voice", voiceboxVoice)
+                .put("speed", 1.0)
+                .put("format", "base64")
+                .toString()
+
+            connection.outputStream.use { output ->
+                output.write(requestBody.toByteArray(Charsets.UTF_8))
+                output.flush()
             }
 
-            playJarvisAudio(
-                audioBytes,
-                reply.audioMimeType,
-                reply.text
-            )
+            voiceboxStatus = connection.responseCode
+
+            if (voiceboxStatus !in 200..299) return null
+
+            val response = connection.inputStream
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+
+            val audio = JSONObject(response).optString("audio", "")
+
+            if (audio.isBlank()) null
+            else Base64.decode(audio, Base64.DEFAULT)
 
         } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
-            showMessage(
-                "خطأ في قراءة صوت ElevenLabs: ${e.message ?: "غير معروف"}"
-            )
+    /** Render's free tier sleeps; a ping at launch makes the first reply fast. */
+    private fun warmUpVoicebox() {
 
-            speakFallback(reply.text)
+        if (voiceboxUrl.isBlank() || voiceboxToken.isBlank()) return
+
+        voiceExecutor.execute {
+            try {
+                val connection =
+                    URL("$voiceboxUrl/health").openConnection() as HttpURLConnection
+
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
+                connection.inputStream.close()
+                connection.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -908,6 +1106,7 @@ class MainActivity : ComponentActivity() {
         textToSpeech = null
 
         networkExecutor.shutdownNow()
+        voiceExecutor.shutdownNow()
 
         super.onDestroy()
     }
