@@ -28,18 +28,25 @@ docs/                      Architecture, status and roadmap
 
 Requires `minSdk 26`, `compileSdk 35`, Kotlin 2.0 and AGP 8.7.
 
-## Voice setup (free Edge-TTS)
+## Voice setup (free Edge-TTS, optional)
 
-The app can speak through your own `voicebox-render` service instead of paying for ElevenLabs.
+Out of the box the app speaks with Android's own TTS, and it now prefers Google's
+engine and the best `ar-EG` voice installed on the phone instead of whatever
+engine the device defaults to.
 
-1. On Render, set the `API_TOKEN` environment variable of the `voicebox-tts` service to a long random string.
-2. In this repository, add an Actions secret named `VOICEBOX_TOKEN` with the same value.
-3. Re-run the build. The APK then carries the token in `BuildConfig` and uses the free voice.
+To use the free Edge-TTS voice instead, point the build at a `voicebox-render`
+service **you own**:
 
-For a local build, export `VOICEBOX_TOKEN` before running Gradle, or pass `-PVOICEBOX_TOKEN=...`.
-When the token is missing the app simply stays on Android TTS.
+1. Deploy `voicebox-render` on Render (or any host) and set its `API_TOKEN` to a long random string.
+2. In this repository add an Actions secret `VOICEBOX_URL` (the service base URL, e.g. `https://your-service.onrender.com`) and `VOICEBOX_TOKEN` (the same string).
+3. Re-run the build. The APK carries both in `BuildConfig` and uses the free voice.
 
-Render's free tier sleeps after 15 minutes; the app pings `/health` at launch so the first reply is not stuck waiting for a cold start.
+For a local build, export `VOICEBOX_URL` and `VOICEBOX_TOKEN`, or pass `-PVOICEBOX_URL=... -PVOICEBOX_TOKEN=...`.
+
+There is no default URL: with either value missing the app never calls a third
+party and stays on Android TTS. Render's free tier sleeps after 15 minutes; when
+a URL is configured the app pings `/health` at launch so the first reply is not
+stuck waiting for a cold start.
 
 ## Security notes
 
