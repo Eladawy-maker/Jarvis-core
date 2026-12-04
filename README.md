@@ -6,8 +6,8 @@ A personal AI assistant for Android, built voice-first and in Egyptian Arabic.
 
 - **Voice in.** Continuous speech recognition in `ar-EG` (`SpeechRecognizer`), restarted automatically after each turn.
 - **Brain.** Each transcript is sent to a Cloudflare Worker (`POST /chat`), which returns the reply text plus a base64 audio clip.
-- **Voice out.** The returned clip plays through `MediaPlayer`; if it is missing or fails, the app falls back to Android's own TTS voice in `ar-EG`.
-- **On-device actions.** `JarvisActionRouter` maps spoken commands to Android intents: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser. After acting it asks the server for a short spoken confirmation.
+- **Voice out.** Three steps, in order: the clip the server returns (ElevenLabs), then the free Edge-TTS service (`voicebox-render`, `ar-EG-ShakirNeural`), then Android's own TTS in `ar-EG`. Each step is skipped when the one above it has no audio or fails.
+- **On-device actions.** `JarvisActionRouter` maps spoken commands to Android intents: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser, opening any installed app by name, volume, battery and the time. Matching is normalized (hamza forms, ta marbuta, punctuation and "يا جارفيس" stripped) so different recognizer spellings hit the same command. Device commands run and answer on the phone, with no server round trip, so they work offline and answer instantly.
 - **Interface.** Jetpack Compose: a cinematic intro, then a particle orb that reacts to the current state (listening, thinking, speaking, waiting). Tap to interrupt.
 
 ## Project layout
@@ -28,10 +28,23 @@ docs/                      Architecture, status and roadmap
 
 Requires `minSdk 26`, `compileSdk 35`, Kotlin 2.0 and AGP 8.7.
 
+## Voice setup (free Edge-TTS)
+
+The app can speak through your own `voicebox-render` service instead of paying for ElevenLabs.
+
+1. On Render, set the `API_TOKEN` environment variable of the `voicebox-tts` service to a long random string.
+2. In this repository, add an Actions secret named `VOICEBOX_TOKEN` with the same value.
+3. Re-run the build. The APK then carries the token in `BuildConfig` and uses the free voice.
+
+For a local build, export `VOICEBOX_TOKEN` before running Gradle, or pass `-PVOICEBOX_TOKEN=...`.
+When the token is missing the app simply stays on Android TTS.
+
+Render's free tier sleeps after 15 minutes; the app pings `/health` at launch so the first reply is not stuck waiting for a cold start.
+
 ## Security notes
 
-- No API keys live in the app; the model and TTS calls happen behind the server endpoint.
-- Permissions requested: microphone (voice), camera and notifications are declared but not used yet.
+- No API keys are committed. The model and ElevenLabs calls happen behind the Worker; the voicebox token is injected at build time from a CI secret.
+- Permissions: microphone is requested at runtime. Camera and notifications are declared but not used yet.
 
 ## Roadmap
 
