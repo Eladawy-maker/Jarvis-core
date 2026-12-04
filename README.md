@@ -28,11 +28,24 @@ docs/                      Architecture, status and roadmap
 
 Requires `minSdk 26`, `compileSdk 35`, Kotlin 2.0 and AGP 8.7.
 
-## Voice setup (free Edge-TTS, optional)
+## Voice setup (natural Arabic voice, optional)
 
-Out of the box the app speaks with Android's own TTS, and it now prefers Google's
+Out of the box the app speaks with Android's own TTS, and it prefers Google's
 engine and the best `ar-EG` voice installed on the phone instead of whatever
 engine the device defaults to.
+
+For a natural Egyptian Arabic voice, give the build a **Gemini TTS** key. It runs
+on the Gemini API free tier, supports Egyptian Arabic, and needs no card:
+
+1. Create an API key at `aistudio.google.com/apikey`.
+2. Add an Actions secret `GEMINI_API_KEY` with that value.
+3. Re-run the build.
+
+The app calls the Interactions API (`/v1beta/interactions`) with
+`gemini-3.8-flash-tts` and falls back to `:generateContent` if that endpoint is
+unavailable; the reply comes back as a WAV and plays directly. Model and voice
+are build constants (`GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, default `Charon`).
+With no key, the app never calls Google and uses the next voice in the chain.
 
 To use the free Edge-TTS voice instead, point the build at a `voicebox-render`
 service **you own**:
