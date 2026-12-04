@@ -24,6 +24,14 @@ import java.util.Locale
  */
 object JarvisActionRouter {
 
+    /** True when this command needs the camera, so the caller can ask first. */
+    fun wantsCamera(spokenText: String): Boolean {
+        val command = normalize(spokenText)
+        return command.contains("كاميرا") ||
+                command.contains("صورني") ||
+                command.contains("خد صوره")
+    }
+
     fun handle(context: Context, spokenText: String): String? {
         val command = normalize(spokenText)
         if (command.isBlank()) return null
