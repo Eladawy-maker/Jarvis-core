@@ -13,7 +13,7 @@ Working prototype. The Android app exists, builds in CI, and can hold a spoken c
 - [x] Interface: cinematic intro plus a particle orb that follows the assistant state (listening / thinking / speaking / waiting), tap to interrupt.
 - [x] Voice input: continuous `ar-EG` speech recognition with automatic restart.
 - [x] Server round trip: transcript sent to the Cloudflare Worker, reply and audio returned.
-- [x] Voice output: plays the returned audio, falls back to Android TTS in `ar-EG` when it is missing or fails.
+- [x] Voice output: plays the returned audio, then the free Edge-TTS service (`voicebox-render`), then Android TTS in `ar-EG`.
 - [x] On-device actions through `JarvisActionRouter`: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser.
 - [x] Architecture, roadmap and status documents.
 
@@ -22,7 +22,7 @@ Working prototype. The Android app exists, builds in CI, and can hold a spoken c
 - [ ] No Gradle wrapper in the repo; CI installs Gradle itself, so local builds depend on the machine.
 - [ ] No tests, and no `ViewModel` / repository split: UI, networking and audio all live in `MainActivity`.
 - [ ] The recognizer is not stopped when the app goes to the background (only in `onDestroy`).
-- [ ] The server URL is hardcoded and there is no settings screen.
+- [ ] The server URL and the voicebox URL are hardcoded and there is no settings screen.
 - [ ] `CAMERA` and `POST_NOTIFICATIONS` are declared but unused: no camera, vision or notification features yet.
 - [ ] The server (Cloudflare Worker) source is not in this repository.
 - [ ] No wake word and no streaming: each turn is listen, wait, speak.
