@@ -361,6 +361,9 @@ class MainActivity : ComponentActivity() {
 
         configureTextToSpeech()
 
+        // The engine list is only complete once the engine has started.
+        refreshTtsEngines()
+
         textToSpeech?.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
 
@@ -431,9 +434,13 @@ class MainActivity : ComponentActivity() {
         )
 
         try {
-            for (engine in TextToSpeech.getEngines(this)) {
-                if (engine.name == null) continue
-                options.add("tts:" + engine.name to engine.label)
+            val installed = textToSpeech?.engines ?: emptyList()
+
+            for (engine in installed) {
+                val name = engine.name ?: continue
+                val label = engine.label?.toString()?.takeIf { it.isNotBlank() } ?: name
+                if (options.any { it.first == "tts:" + name }) continue
+                options.add("tts:" + name to label)
             }
         } catch (_: Exception) {
         }
