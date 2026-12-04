@@ -23,6 +23,10 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # Pinned so the build does not depend on whatever Gradle version
+          # happens to be current. There is no wrapper in the repo yet.
+          gradle-version: '8.9'
 
       - name: Build Android Debug APK
         run: gradle assembleDebug
