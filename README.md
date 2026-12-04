@@ -28,43 +28,60 @@ docs/                      Architecture, status and roadmap
 
 Requires `minSdk 26`, `compileSdk 35`, Kotlin 2.0 and AGP 8.7.
 
-## Voice setup (natural Arabic voice, optional)
+## Voice
 
-Out of the box the app speaks with Android's own TTS, and it prefers Google's
-engine and the best `ar-EG` voice installed on the phone instead of whatever
-engine the device defaults to.
+The app speaks with the best voice it can reach, in this order:
 
-For a natural Egyptian Arabic voice, give the build a **Gemini TTS** key. It runs
-on the Gemini API free tier, supports Egyptian Arabic, and needs no card:
+1. **Gemini TTS** when `GEMINI_API_KEY` is set and its quota still has room.
+2. **A voicebox / Edge-TTS endpoint** when `VOICEBOX_URL` and `VOICEBOX_TOKEN`
+   are set.
+3. **The phone's own TTS engine.**
 
-1. Create an API key at `aistudio.google.com/apikey`.
-2. Add an Actions secret `GEMINI_API_KEY` with that value.
-3. Re-run the build.
+Gemini's free TTS quota is small and Google cut it sharply in November 2025, so
+it is a nice extra, not a dependable everyday voice. Nothing about a free hosted
+tier is guaranteed to stay free or stay working.
 
-The app calls the Interactions API (`/v1beta/interactions`) with
-`gemini-3.8-flash-tts` and falls back to `:generateContent` if that endpoint is
-unavailable; the reply comes back as a WAV and plays directly. Model and voice
-are build constants (`GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, default `Charon`).
-With no key, the app never calls Google and uses the next voice in the chain.
+For a voice that is free, offline and permanent, install a neural engine. The
+app detects it and uses it automatically:
 
-To use the free Edge-TTS voice instead, point the build at a `voicebox-render`
-service **you own**:
+- **sherpa-onnx Arabic TTS engine** (Apache-2.0, runs fully offline). Install one
+  of the Arabic engine APKs from the sherpa-onnx releases page, for example
+  `sherpa-onnx-2.0.2-arm64-v8a-ara-tts-engine-nabra-82m-arabic-int8.apk` or
+  `...-vits-piper-ar_JO-SA_miro_V2-high.apk`. Then set it as the preferred
+  engine in Android's text-to-speech settings if the app does not pick it up on
+  its own.
+- **Google's TTS engine** with the Arabic (Egypt) voice data downloaded in
+  Settings, which is what most phones already have.
 
-1. Deploy `voicebox-render` on Render (or any host) and set its `API_TOKEN` to a long random string.
-2. In this repository add an Actions secret `VOICEBOX_URL` (the service base URL, e.g. `https://your-service.onrender.com`) and `VOICEBOX_TOKEN` (the same string).
-3. Re-run the build. The APK carries both in `BuildConfig` and uses the free voice.
+Engine choice inside the app: a neural engine first, then Google's engine, then
+the system default; inside an engine it picks an `ar-EG` voice when one exists.
+Gemini model and voice are build constants (`GEMINI_TTS_MODEL`,
+`GEMINI_TTS_VOICE`).
 
-For a local build, export `VOICEBOX_URL` and `VOICEBOX_TOKEN`, or pass `-PVOICEBOX_URL=... -PVOICEBOX_TOKEN=...`.
+## Wake word
 
-There is no default URL: with either value missing the app never calls a third
-party and stays on Android TTS. Render's free tier sleeps after 15 minutes; when
-a URL is configured the app pings `/health` at launch so the first reply is not
-stuck waiting for a cold start.
+Saying **"هاي جارفيس"** opens the app and starts a conversation. This runs in a
+foreground service (`JarvisWakeWordService`) that keeps the microphone open and
+matches the phrase on partial speech results, so it reacts in about a second.
+
+What Android allows and what it does not:
+
+- A microphone foreground service must show a permanent notification. Stopping it
+  from that notification stops the wake word until the app is opened again.
+- Since Android 14 an app cannot start a microphone foreground service from the
+  background, so the listener starts when you open the app. After a phone reboot
+  you have to open JARVIS once.
+- Phone makers such as Xiaomi, Samsung and Oppo kill background services unless
+  the app is exempted. Set JARVIS to **Unrestricted** battery use (or "no battery
+  optimization") and allow autostart if your phone has that switch.
+- Wake word detection uses the phone's speech recogniser, which needs a data
+  connection for Arabic. Nothing is recorded or uploaded by this app beyond the
+  recogniser's own service.
 
 ## Security notes
 
 - No API keys are committed. The model and ElevenLabs calls happen behind the Worker; the voicebox token is injected at build time from a CI secret.
-- Permissions: microphone is requested at runtime. Camera and notifications are declared but not used yet.
+- Permissions: microphone, camera and notifications are requested at runtime, with a clear settings path when one is refused instead of a silent failure.
 
 ## Roadmap
 
