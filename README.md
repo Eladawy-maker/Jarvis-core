@@ -58,6 +58,26 @@ the system default; inside an engine it picks an `ar-EG` voice when one exists.
 Gemini model and voice are build constants (`GEMINI_TTS_MODEL`,
 `GEMINI_TTS_VOICE`).
 
+## Wake word
+
+Saying **"هاي جارفيس"** opens the app and starts a conversation. This runs in a
+foreground service (`JarvisWakeWordService`) that keeps the microphone open and
+matches the phrase on partial speech results, so it reacts in about a second.
+
+What Android allows and what it does not:
+
+- A microphone foreground service must show a permanent notification. Stopping it
+  from that notification stops the wake word until the app is opened again.
+- Since Android 14 an app cannot start a microphone foreground service from the
+  background, so the listener starts when you open the app. After a phone reboot
+  you have to open JARVIS once.
+- Phone makers such as Xiaomi, Samsung and Oppo kill background services unless
+  the app is exempted. Set JARVIS to **Unrestricted** battery use (or "no battery
+  optimization") and allow autostart if your phone has that switch.
+- Wake word detection uses the phone's speech recogniser, which needs a data
+  connection for Arabic. Nothing is recorded or uploaded by this app beyond the
+  recogniser's own service.
+
 ## Security notes
 
 - No API keys are committed. The model and ElevenLabs calls happen behind the Worker; the voicebox token is injected at build time from a CI secret.
