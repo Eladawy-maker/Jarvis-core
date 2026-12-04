@@ -92,6 +92,22 @@ What Android allows and what it does not:
   connection for Arabic. Nothing is recorded or uploaded by this app beyond the
   recogniser's own service.
 
+## Voice
+
+JARVIS speaks Egyptian Arabic with Microsoft's free Edge read-aloud voices:
+`ar-EG-ShakirNeural` by default, `ar-EG-SalmaNeural` in the picker. No key, no
+account, no card; it needs a network connection.
+
+- The voice row in the HUD opens the picker: the two Edge voices, the phone's
+  own engine, and any engine you installed (such as sherpa-onnx for offline).
+- "اسم جارفيس بيتنطق إزاي" is a text field with the Arabic spelling the voice
+  should say, default `جارفيس`. Change it if the name comes out wrong, then hit
+  "تجربة الصوت".
+- "السرعة" cycles the speaking rate: 0%, +8%, +15%, +25%.
+- Offline, the Edge voice cannot answer. The app then uses the engine you
+  picked, and if that is the phone's own voice it shows the words instead of
+  speaking them: that robotic voice is not used unless you choose it.
+
 ## Security notes
 
 - No API keys are committed. The model and ElevenLabs calls happen behind the Worker; the voicebox token is injected at build time from a CI secret.

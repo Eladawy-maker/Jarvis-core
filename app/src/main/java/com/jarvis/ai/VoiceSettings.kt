@@ -1,0 +1,85 @@
+package com.jarvis.ai
+
+import android.content.Context
+
+/**
+ * Which text-to-speech engine JARVIS speaks with.
+ *
+ * Empty means the phone's own default engine, which is where the app starts:
+ * if an installed neural engine sounds wrong, the device voice is still one tap
+ * away.
+ */
+object VoiceSettings {
+
+    private const val PREFS = "jarvis_voice"
+
+    private const val KEY_ENGINE = "engine_package"
+
+    private const val KEY_EDGE_VOICE = "edge_voice"
+
+    private const val KEY_RATE = "rate_percent"
+
+    private const val KEY_SPELLING = "name_spelling"
+
+    const val DEFAULT_EDGE_VOICE = "ar-EG-ShakirNeural"
+
+    const val DEFAULT_RATE = 8
+
+    const val DEFAULT_SPELLING = "جارفيس"
+
+    private fun prefs(context: Context) = context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** The chosen engine package, or null for the device default. */
+    fun engine(context: Context): String? =
+        prefs(context).getString(KEY_ENGINE, "")?.takeIf { it.isNotBlank() }
+
+    fun setEngine(context: Context, packageName: String?) {
+
+        prefs(context).edit()
+            .putString(KEY_ENGINE, packageName ?: "")
+            .putString(KEY_EDGE_VOICE, "")
+            .apply()
+    }
+
+    /** The Edge voice, or null when he picked a phone engine instead. */
+    fun edgeVoice(context: Context): String? {
+
+        val stored = prefs(context).getString(KEY_EDGE_VOICE, null)
+
+        if (stored == null) return DEFAULT_EDGE_VOICE
+
+        return stored.takeIf { it.isNotBlank() }
+    }
+
+    fun setEdgeVoice(context: Context, voice: String?) {
+
+        prefs(context).edit()
+            .putString(KEY_EDGE_VOICE, voice ?: "")
+            .putString(KEY_ENGINE, "")
+            .apply()
+    }
+
+    fun ratePercent(context: Context): Int =
+        prefs(context).getInt(KEY_RATE, DEFAULT_RATE)
+
+    fun setRatePercent(context: Context, percent: Int) {
+
+        prefs(context).edit().putInt(KEY_RATE, percent).apply()
+    }
+
+    /** How the assistant name is spelled for the voice. */
+    fun nameSpelling(context: Context): String {
+
+        val stored = prefs(context).getString(KEY_SPELLING, null)
+
+        return stored?.takeIf { it.isNotBlank() } ?: DEFAULT_SPELLING
+    }
+
+    fun setNameSpelling(context: Context, spelling: String) {
+
+        prefs(context).edit()
+            .putString(KEY_SPELLING, spelling.trim().ifBlank { DEFAULT_SPELLING })
+            .apply()
+    }
+}

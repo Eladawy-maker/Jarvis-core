@@ -64,6 +64,17 @@ class MainActivity : ComponentActivity() {
     /** Background listening is opt-in and off until he turns it on. */
     private var wakeEnabled by mutableStateOf(false)
 
+    /** Voice entries: id ("edge:..." or "tts:<package>") and label. */
+    private var ttsEngines by mutableStateOf<List<Pair<String, String>>>(emptyList())
+
+    private var showVoicePicker by mutableStateOf(false)
+
+    private var activeEngineLabel by mutableStateOf("")
+
+    private var nameSpelling by mutableStateOf(VoiceSettings.DEFAULT_SPELLING)
+
+    private var voiceRate by mutableStateOf(VoiceSettings.DEFAULT_RATE)
+
     private var introFinished = false
     private var destroyed = false
 
@@ -194,6 +205,10 @@ class MainActivity : ComponentActivity() {
 
         wakeEnabled = WakeSettings.isEnabled(this)
 
+        nameSpelling = VoiceSettings.nameSpelling(this)
+
+        voiceRate = VoiceSettings.ratePercent(this)
+
         // Opening the app re-arms background listening after "باي جارفيس".
         if (wakeEnabled) {
             WakeSettings.setSleeping(this, false)
@@ -221,6 +236,37 @@ class MainActivity : ComponentActivity() {
                         wakeEnabled = wakeEnabled,
                         onToggleWake = {
                             toggleBackgroundListening()
+                        },
+                        voiceLabel = activeEngineLabel,
+                        voicePickerOpen = showVoicePicker,
+                        voiceEngines = ttsEngines,
+                        nameSpelling = nameSpelling,
+                        ratePercent = voiceRate,
+                        onOpenVoicePicker = {
+                            showVoicePicker = true
+                        },
+                        onCloseVoicePicker = {
+                            showVoicePicker = false
+                        },
+                        onSelectVoice = { id ->
+                            selectVoice(id)
+                        },
+                        onSpellingChange = { value ->
+                            nameSpelling = value
+                            VoiceSettings.setNameSpelling(this, value)
+                        },
+                        onCycleRate = {
+                            val next = when (voiceRate) {
+                                0 -> 8
+                                8 -> 15
+                                15 -> 25
+                                else -> 0
+                            }
+                            voiceRate = next
+                            VoiceSettings.setRatePercent(this, next)
+                        },
+                        onTestVoice = {
+                            testVoice()
                         },
                         onIntroFinished = {
                             introFinished = true
@@ -302,6 +348,8 @@ class MainActivity : ComponentActivity() {
         } else {
             TextToSpeech(this, listener)
         }
+
+        refreshTtsEngines()
     }
 
     private fun onTextToSpeechReady(status: Int) {
@@ -312,6 +360,9 @@ class MainActivity : ComponentActivity() {
         }
 
         configureTextToSpeech()
+
+        // The engine list is only complete once the engine has started.
+        refreshTtsEngines()
 
         textToSpeech?.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
@@ -362,18 +413,135 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Best available speech engine: an offline neural engine when one is
-     * installed, else Google's engine, else null for the system default.
+     * The engine he picked in the voice picker. With nothing picked the app
+     * uses the phone's own engine, so a neural engine that sounds wrong is
+     * never forced on him.
      */
     private fun preferredTtsEngine(): String? {
 
-        for (engine in NEURAL_TTS_ENGINES) {
-            if (isInstalled(engine)) return engine
+        val chosen = VoiceSettings.engine(this) ?: return null
+
+        return if (isInstalled(chosen)) chosen else null
+    }
+
+    /** The Edge voices plus everything the phone can speak with. */
+    private fun refreshTtsEngines() {
+
+        val options = mutableListOf<Pair<String, String>>(
+            "edge:" + EdgeTts.SHAKIR to "شاكر — مصري (Edge)",
+            "edge:" + EdgeTts.SALMA to "سلمى — مصرية (Edge)",
+            "tts:" to "صوت الجهاز (الافتراضي)"
+        )
+
+        try {
+            val installed = textToSpeech?.engines ?: emptyList()
+
+            for (engine in installed) {
+                val name = engine.name ?: continue
+                val label = engine.label?.toString()?.takeIf { it.isNotBlank() } ?: name
+                if (options.any { it.first == "tts:" + name }) continue
+                options.add("tts:" + name to label)
+            }
+        } catch (_: Exception) {
         }
 
-        if (hasGoogleTtsEngine()) return GOOGLE_TTS_ENGINE
+        ttsEngines = options
 
-        return null
+        val edgeVoice = VoiceSettings.edgeVoice(this)
+
+        activeEngineLabel = if (edgeVoice != null) {
+            if (edgeVoice == EdgeTts.SALMA) "سلمى — Edge" else "شاكر — Edge"
+        } else {
+            val chosen = VoiceSettings.engine(this)
+            options.firstOrNull { it.first == "tts:" + (chosen ?: "") }?.second
+                ?: "صوت الجهاز"
+        }
+    }
+
+    /** Applies a pick from the voice dialog: an Edge voice or a phone engine. */
+    private fun selectVoice(id: String) {
+
+        if (id.startsWith("edge:")) {
+            VoiceSettings.setEdgeVoice(this, id.removePrefix("edge:"))
+        } else {
+            val packageName = id.removePrefix("tts:").takeIf { it.isNotBlank() }
+            VoiceSettings.setEngine(this, packageName)
+            applyLocalEngine(packageName)
+        }
+
+        refreshTtsEngines()
+
+        showVoicePicker = false
+
+        handler.postDelayed({ testVoice() }, 700)
+    }
+
+    /** Rebuilds the phone speech engine in place. */
+    private fun applyLocalEngine(packageName: String?) {
+
+        try {
+            textToSpeech?.stop()
+            textToSpeech?.shutdown()
+        } catch (_: Exception) {
+        }
+
+        textToSpeech = null
+        ttsReady = false
+
+        activeTtsEngine = packageName
+
+        initializeTextToSpeech()
+    }
+
+    /** Speaks a short sample with whatever is selected right now. */
+    private fun testVoice() {
+
+        val sample = "أهلاً يا مهندس، أنا جارفيس. الصوت ده تجربة."
+
+        val edgeVoice = VoiceSettings.edgeVoice(this)
+
+        if (edgeVoice != null) {
+            requestEdgeAudio(sample, edgeVoice)
+        } else {
+            speakFallback(sample)
+        }
+    }
+
+    /** The Egyptian Edge voice: online only, silent rather than robotic. */
+    private fun requestEdgeAudio(text: String, voice: String) {
+
+        voiceExecutor.execute {
+
+            val spoken = SpeechText.forSpeech(
+                text,
+                VoiceSettings.nameSpelling(this)
+            )
+
+            val audio = EdgeTts.synthesize(
+                spoken,
+                voice,
+                VoiceSettings.ratePercent(this)
+            )
+
+            runOnUiThread {
+
+                if (destroyed) return@runOnUiThread
+
+                if (audio != null && audio.isNotEmpty()) {
+                    playJarvisAudio(audio, "audio/mpeg", text)
+                } else {
+                    // Offline, or the endpoint refused. The phone's own voice
+                    // is what he called robotic, so show the words instead.
+                    if (geminiKey.isNotBlank() && geminiFailures < 2) {
+                        requestGeminiAudio(text)
+                    } else {
+                        speechInProgress = false
+                        showMessage(text)
+                        finishSpeaking()
+                    }
+                }
+            }
+        }
     }
 
     /** Arabic first, then the best available ar voice on the device. */
@@ -471,8 +639,10 @@ class MainActivity : ComponentActivity() {
 
             val utteranceId = "jarvis_$utteranceCounter"
 
+            // An Arabic engine reads "JARVIS" as "دجارفيس": hand it Arabic
+            // letters instead.
             val result = textToSpeech?.speak(
-                text,
+                SpeechText.forSpeech(text, VoiceSettings.nameSpelling(this)),
                 TextToSpeech.QUEUE_FLUSH,
                 null,
                 utteranceId
@@ -1027,6 +1197,15 @@ class MainActivity : ComponentActivity() {
         if (text.isBlank()) {
             showMessage("السيرفر لم يرجع ردًا.")
             finishSpeaking()
+            return
+        }
+
+        // Egyptian Edge voice first: it is the one he approved. The phone's
+        // own voice is never used behind his back.
+        val edgeVoice = VoiceSettings.edgeVoice(this)
+
+        if (edgeVoice != null) {
+            requestEdgeAudio(text, edgeVoice)
             return
         }
 
@@ -1618,6 +1797,17 @@ fun JarvisApp(
     state: JarvisState,
     wakeEnabled: Boolean,
     onToggleWake: () -> Unit,
+    voiceLabel: String,
+    voicePickerOpen: Boolean,
+    voiceEngines: List<Pair<String, String>>,
+    nameSpelling: String,
+    ratePercent: Int,
+    onOpenVoicePicker: () -> Unit,
+    onCloseVoicePicker: () -> Unit,
+    onSelectVoice: (String) -> Unit,
+    onSpellingChange: (String) -> Unit,
+    onCycleRate: () -> Unit,
+    onTestVoice: () -> Unit,
     onIntroFinished: () -> Unit,
     onInterrupt: () -> Unit
 ) {
@@ -1646,6 +1836,17 @@ fun JarvisApp(
         formation = hudProgress,
         wakeEnabled = wakeEnabled,
         onToggleWake = onToggleWake,
+        voiceLabel = voiceLabel,
+        voicePickerOpen = voicePickerOpen,
+        voiceEngines = voiceEngines,
+        nameSpelling = nameSpelling,
+        ratePercent = ratePercent,
+        onOpenVoicePicker = onOpenVoicePicker,
+        onCloseVoicePicker = onCloseVoicePicker,
+        onSelectVoice = onSelectVoice,
+        onSpellingChange = onSpellingChange,
+        onCycleRate = onCycleRate,
+        onTestVoice = onTestVoice,
         onInterrupt = onInterrupt
     )
 }
