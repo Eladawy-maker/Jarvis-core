@@ -15,6 +15,7 @@ Working prototype. The Android app exists, builds in CI, and can hold a spoken c
 - [x] Server round trip: transcript sent to the Cloudflare Worker, reply and audio returned.
 - [x] Voice output: plays the returned audio, then Gemini TTS when a key is configured (skipped for the rest of the session after two failures), then a voicebox Edge-TTS service, then the phone TTS engine (a neural sherpa-onnx engine when installed, else Google, else the system default, preferring an `ar-EG` voice).
 - [x] Runtime permissions: microphone and notifications asked at startup, camera asked the first time a camera command runs, each with the exact settings path when refused.
+- [x] Wake word: a foreground service keeps the microphone open and opens the app on "هاي جارفيس".
 - [x] On-device actions through `JarvisActionRouter`: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser.
 - [x] Architecture, roadmap and status documents.
 
