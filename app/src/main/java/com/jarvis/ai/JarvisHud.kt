@@ -61,6 +61,8 @@ private val HudBlack = Color(0xFF030C14)
 fun JarvisHudScreen(
     state: JarvisState,
     formation: Float,
+    wakeEnabled: Boolean,
+    onToggleWake: () -> Unit,
     onInterrupt: () -> Unit
 ) {
 
@@ -207,7 +209,15 @@ fun JarvisHudScreen(
 
             Hairline(accent = accent, alpha = 0.35f)
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            WakeToggleRow(
+                enabled = wakeEnabled,
+                accent = accent,
+                onToggle = onToggleWake
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             HudFooter(state = state, accent = accent, blink = blink)
         }
@@ -316,6 +326,77 @@ private fun HudHeader(
                 color = accent,
                 fontSize = 9.sp,
                 letterSpacing = 2.4.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+/**
+ * The one switch that decides whether JARVIS may touch the microphone while
+ * the app is closed. Off by default.
+ */
+@Composable
+private fun WakeToggleRow(
+    enabled: Boolean,
+    accent: Color,
+    onToggle: () -> Unit
+) {
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (enabled) accent.copy(alpha = 0.12f) else Color.Transparent
+            )
+            .clickable { onToggle() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+
+        Column {
+
+            Text(
+                text = "الاستماع في الخلفية",
+                color = if (enabled) accent else HudIce.copy(alpha = 0.7f),
+                fontSize = 12.sp,
+                letterSpacing = 1.sp,
+                fontFamily = FontFamily.Monospace
+            )
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = if (enabled) {
+                    "MIC LINK ARMED // \"هاي جارفيس\""
+                } else {
+                    "MIC LINK OFF // اضغط للتشغيل"
+                },
+                color = HudSteel,
+                fontSize = 8.sp,
+                letterSpacing = 1.4.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(58.dp)
+                .height(26.dp)
+                .background(
+                    if (enabled) accent else HudSteel.copy(alpha = 0.30f),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+
+            Text(
+                text = if (enabled) "ON" else "OFF",
+                color = if (enabled) HudBlack else HudIce,
+                fontSize = 10.sp,
+                letterSpacing = 1.sp,
+                fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
         }

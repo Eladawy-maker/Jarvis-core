@@ -64,10 +64,19 @@ Saying **"هاي جارفيس"** opens the app and starts a conversation. This r
 foreground service (`JarvisWakeWordService`) that keeps the microphone open and
 matches the phrase on partial speech results, so it reacts in about a second.
 
-Only one part of the app listens at a time: while JARVIS is on screen the app
-owns the microphone and the service waits, and when the app goes to the
-background the service takes over after a short settle time. Retries back off
-(2 s, 4 s, 8 s up to 30 s) instead of restarting in a loop.
+Background listening is **off until you turn it on**. The switch sits at the
+bottom of the HUD ("الاستماع في الخلفية"). With it off, nothing touches the
+microphone while the app is closed.
+
+Only one part of the app ever listens: while JARVIS is on screen the app owns
+the microphone and the service has no recognizer at all, and when the app goes
+to the background the app destroys its own recognizer and the service takes
+over after a short settle time. Retries back off (2 s, 4 s, 8 s up to 30 s)
+instead of restarting in a loop, and one recognizer session is asked to wait
+out long silences so the microphone is not opened and closed every few seconds.
+
+Say **"باي جارفيس"** (or tap "إيقاف الاستماع" in the notification) and the
+microphone goes away until you open the app again.
 
 What Android allows and what it does not:
 
