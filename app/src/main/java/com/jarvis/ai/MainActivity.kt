@@ -65,6 +65,10 @@ class MainActivity : ComponentActivity() {
     private var destroyed = false
 
     private var recognizerActive = false
+
+    /** True between onStart and onStop: the app owns the microphone then. */
+    private var activityVisible = false
+
     private var requestInFlight = false
     private var speechInProgress = false
 
@@ -172,7 +176,6 @@ class MainActivity : ComponentActivity() {
             if (granted) {
                 initializeSpeechRecognizer()
                 startListening()
-                maybeStartWakeWord()
             } else {
                 showMessage(
                     "لازم تسمح لجارفيس باستخدام الميكروفون: الإعدادات، التطبيقات، JARVIS، الصلاحيات، الميكروفون."
@@ -222,15 +225,28 @@ class MainActivity : ComponentActivity() {
 
         super.onStart()
 
-        // The app itself owns the microphone while it is on screen; the wake
-        // word service only needs it in the background.
-        JarvisWakeWordService.stop(this)
+        activityVisible = true
+
+        // The app itself owns the microphone while it is on screen. The wake
+        // word service stays alive but steps aside: no start/stop churn.
+        MicGate.acquire(MicGate.OWNER_ACTIVITY)
+
+        startListening()
     }
 
     override fun onStop() {
 
         super.onStop()
 
+        activityVisible = false
+
+        // Stop our own recognizer before the service takes the microphone
+        // back, otherwise the two cancel each other out.
+        pauseInAppListening()
+
+        MicGate.release(MicGate.OWNER_ACTIVITY)
+
+        // Only now may a microphone foreground service start (Android 14).
         maybeStartWakeWord()
     }
 
@@ -465,8 +481,6 @@ class MainActivity : ComponentActivity() {
 
         checkMicrophonePermission()
 
-        maybeStartWakeWord()
-
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -484,6 +498,8 @@ class MainActivity : ComponentActivity() {
      * app is in front, which is why this is called from the app itself.
      */
     private fun maybeStartWakeWord() {
+
+        if (JarvisWakeWordService.running) return
 
         if (
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -570,7 +586,8 @@ class MainActivity : ComponentActivity() {
                             SpeechRecognizer.ERROR_NO_MATCH,
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
 
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1800L
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                            SpeechRecognizer.ERROR_CLIENT -> 1800L
 
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 2500L
@@ -639,6 +656,14 @@ class MainActivity : ComponentActivity() {
     private fun startListening() {
 
         if (destroyed || !introFinished) return
+
+        // Only the visible app listens; in the background the wake word
+        // service owns the microphone.
+        if (!activityVisible) return
+
+        if (MicGate.busyFor(MicGate.OWNER_ACTIVITY)) return
+
+        MicGate.acquire(MicGate.OWNER_ACTIVITY)
 
         if (
             requestInFlight ||
@@ -710,6 +735,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Drops our own listener without asking for it again. Used when the app
+     * goes to the background and the wake word service takes over.
+     */
+    private fun pauseInAppListening() {
+
+        handler.removeCallbacks(listenRunnable)
+
+        recognizerActive = false
+
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+
+        if (!requestInFlight && !speechInProgress) {
+            jarvisState = JarvisState.WAITING
+        }
+    }
+
     /** Routes one spoken command, or sends it to the server. */
     private fun handleSpokenText(spokenText: String) {
 
@@ -730,7 +775,7 @@ class MainActivity : ComponentActivity() {
 
     private fun scheduleListening(delayMillis: Long) {
 
-        if (destroyed || !introFinished) return
+        if (destroyed || !introFinished || !activityVisible) return
 
         handler.removeCallbacks(listenRunnable)
 
@@ -1467,7 +1512,11 @@ class MainActivity : ComponentActivity() {
 
         destroyed = true
 
+        activityVisible = false
+
         handler.removeCallbacksAndMessages(null)
+
+        MicGate.release(MicGate.OWNER_ACTIVITY)
 
         try {
             activeConnection?.disconnect()
