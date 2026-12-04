@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
 
     private var jarvisState by mutableStateOf(JarvisState.WAITING)
 
+    /** Background listening is opt-in and off until he turns it on. */
+    private var wakeEnabled by mutableStateOf(false)
+
     private var introFinished = false
     private var destroyed = false
 
@@ -189,6 +192,13 @@ class MainActivity : ComponentActivity() {
 
         val wokeByVoice = intent?.getBooleanExtra(EXTRA_WAKE, false) == true
 
+        wakeEnabled = WakeSettings.isEnabled(this)
+
+        // Opening the app re-arms background listening after "باي جارفيس".
+        if (wakeEnabled) {
+            WakeSettings.setSleeping(this, false)
+        }
+
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
 
@@ -208,6 +218,10 @@ class MainActivity : ComponentActivity() {
                 ) {
                     JarvisApp(
                         state = jarvisState,
+                        wakeEnabled = wakeEnabled,
+                        onToggleWake = {
+                            toggleBackgroundListening()
+                        },
                         onIntroFinished = {
                             introFinished = true
                             requestStartupPermissions()
@@ -226,6 +240,10 @@ class MainActivity : ComponentActivity() {
         super.onStart()
 
         activityVisible = true
+
+        if (wakeEnabled) {
+            WakeSettings.setSleeping(this, false)
+        }
 
         // The app itself owns the microphone while it is on screen. The wake
         // word service stays alive but steps aside: no start/stop churn.
@@ -492,12 +510,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The switch in the HUD. Off by default: no background microphone at all. */
+    private fun toggleBackgroundListening() {
+
+        wakeEnabled = !wakeEnabled
+
+        WakeSettings.setEnabled(this, wakeEnabled)
+
+        if (wakeEnabled) {
+            WakeSettings.setSleeping(this, false)
+            speakText(
+                "الاستماع في الخلفية اتفتح. قول هاي جارفيس عشان أنادي، وباي جارفيس عشان أقفله."
+            )
+        } else {
+            JarvisWakeWordService.stop(this)
+            speakText("قفلت الاستماع في الخلفية. الميكروفون مش هيشتغل غير والتطبيق مفتوح.")
+        }
+    }
+
+    /** "باي جارفيس" said to the app itself: same as the switch, minus the mic. */
+    private fun sleepBackgroundListening() {
+
+        WakeSettings.setSleeping(this, true)
+
+        JarvisWakeWordService.stop(this)
+
+        speakText("ماشي، قفلت الميكروفون في الخلفية. افتح التطبيق لو عايز أشغل تاني.")
+    }
+
     /**
      * Runs the wake word listener for as long as the microphone is allowed.
      * Android 14+ only lets a microphone foreground service start while the
      * app is in front, which is why this is called from the app itself.
      */
     private fun maybeStartWakeWord() {
+
+        if (!WakeSettings.shouldListen(this)) return
 
         if (JarvisWakeWordService.running) return
 
@@ -745,10 +793,16 @@ class MainActivity : ComponentActivity() {
 
         recognizerActive = false
 
+        // Destroy it rather than leave it parked: while the app is in the
+        // background the only recognizer in the process belongs to the wake
+        // word service.
         try {
             speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
         } catch (_: Exception) {
         }
+
+        speechRecognizer = null
 
         if (!requestInFlight && !speechInProgress) {
             jarvisState = JarvisState.WAITING
@@ -757,6 +811,11 @@ class MainActivity : ComponentActivity() {
 
     /** Routes one spoken command, or sends it to the server. */
     private fun handleSpokenText(spokenText: String) {
+
+        if (WakePhrases.isSleep(spokenText)) {
+            sleepBackgroundListening()
+            return
+        }
 
         val actionReply = JarvisActionRouter.handle(
             this,
@@ -1557,6 +1616,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun JarvisApp(
     state: JarvisState,
+    wakeEnabled: Boolean,
+    onToggleWake: () -> Unit,
     onIntroFinished: () -> Unit,
     onInterrupt: () -> Unit
 ) {
@@ -1583,6 +1644,8 @@ fun JarvisApp(
     JarvisHudScreen(
         state = state,
         formation = hudProgress,
+        wakeEnabled = wakeEnabled,
+        onToggleWake = onToggleWake,
         onInterrupt = onInterrupt
     )
 }
