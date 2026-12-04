@@ -73,6 +73,8 @@ fun JarvisHudScreen(
     voiceEngines: List<Pair<String, String>>,
     nameSpelling: String,
     ratePercent: Int,
+    geminiKey: String,
+    onGeminiKeyChange: (String) -> Unit,
     onOpenVoicePicker: () -> Unit,
     onCloseVoicePicker: () -> Unit,
     onSelectVoice: (String) -> Unit,
@@ -251,6 +253,8 @@ fun JarvisHudScreen(
                 engines = voiceEngines,
                 nameSpelling = nameSpelling,
                 ratePercent = ratePercent,
+                geminiKey = geminiKey,
+                onGeminiKeyChange = onGeminiKeyChange,
                 accent = accent,
                 onSelect = onSelectVoice,
                 onSpellingChange = onSpellingChange,
@@ -432,9 +436,11 @@ private fun VoicePickerDialog(
     engines: List<Pair<String, String>>,
     nameSpelling: String,
     ratePercent: Int,
+    geminiKey: String,
     accent: Color,
     onSelect: (String) -> Unit,
     onSpellingChange: (String) -> Unit,
+    onGeminiKeyChange: (String) -> Unit,
     onCycleRate: () -> Unit,
     onTest: () -> Unit,
     onDismiss: () -> Unit
@@ -471,6 +477,37 @@ private fun VoicePickerDialog(
                     value = nameSpelling,
                     onValueChange = onSpellingChange,
                     singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        color = HudIce,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "مفتاح Gemini (اختياري، لو عايز صوته)",
+                    color = HudSteel,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = geminiKey,
+                    onValueChange = onGeminiKeyChange,
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "AIza...",
+                            color = HudSteel,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    },
                     textStyle = androidx.compose.ui.text.TextStyle(
                         color = HudIce,
                         fontSize = 13.sp,

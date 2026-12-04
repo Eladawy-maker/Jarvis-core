@@ -83,3 +83,48 @@ object VoiceSettings {
             .apply()
     }
 }
+
+/**
+ * The keys the user types in himself.
+ *
+ * They live in the phone's own preferences and are never compiled into the
+ * build, so a downloaded APK never carries a secret.
+ */
+object AppKeys {
+
+    private const val PREFS = "jarvis_keys"
+
+    private const val KEY_GEMINI = "gemini_api_key"
+
+    private const val KEY_VOICEBOX_URL = "voicebox_url"
+
+    private const val KEY_VOICEBOX_TOKEN = "voicebox_token"
+
+    private fun prefs(context: Context) = context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** The optional Gemini key. Empty means Gemini TTS is off. */
+    fun geminiKey(context: Context): String =
+        prefs(context).getString(KEY_GEMINI, "") ?: ""
+
+    fun setGeminiKey(context: Context, key: String) {
+
+        prefs(context).edit().putString(KEY_GEMINI, key.trim()).apply()
+    }
+
+    fun voiceboxUrl(context: Context): String =
+        prefs(context).getString(KEY_VOICEBOX_URL, "") ?: ""
+
+    fun setVoiceboxUrl(context: Context, url: String) {
+
+        prefs(context).edit().putString(KEY_VOICEBOX_URL, url.trim()).apply()
+    }
+
+    fun voiceboxToken(context: Context): String =
+        prefs(context).getString(KEY_VOICEBOX_TOKEN, "") ?: ""
+
+    fun setVoiceboxToken(context: Context, token: String) {
+
+        prefs(context).edit().putString(KEY_VOICEBOX_TOKEN, token.trim()).apply()
+    }
+}

@@ -32,10 +32,17 @@ Requires `minSdk 26`, `compileSdk 35`, Kotlin 2.0 and AGP 8.7.
 
 The app speaks with the best voice it can reach, in this order:
 
-1. **Gemini TTS** when `GEMINI_API_KEY` is set and its quota still has room.
-2. **A voicebox / Edge-TTS endpoint** when `VOICEBOX_URL` and `VOICEBOX_TOKEN`
-   are set.
-3. **The phone's own TTS engine.**
+1. **Edge TTS** (`ar-EG-ShakirNeural`, Egyptian) - free, no key, needs a
+   network connection. This is the default voice.
+2. **Gemini TTS** when a key is typed into the app's own voice settings and its
+   quota still has room.
+3. **A voicebox / Edge-TTS endpoint** when a URL and token are typed into the
+   app's settings.
+4. **The phone's own TTS engine.**
+
+No key is compiled into the APK. The APK is published as a public download, so
+the build takes no secrets at all: the Gemini key and the voicebox URL/token are
+typed into the app and stored on the phone (`AppKeys`).
 
 Gemini's free TTS quota is small and Google cut it sharply in November 2025, so
 it is a nice extra, not a dependable everyday voice. Nothing about a free hosted

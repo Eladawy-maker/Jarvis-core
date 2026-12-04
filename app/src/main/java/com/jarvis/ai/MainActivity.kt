@@ -93,11 +93,10 @@ class MainActivity : ComponentActivity() {
     private val serverUrl =
         "https://jarvis-ai-server.astrogame373.workers.dev/chat"
 
-    // Free voice: Edge-TTS through the user's own voicebox-render service.
-    // The token comes from the build (CI secret or a local env var), never
-    // from the repository.
-    // Natural Egyptian Arabic voice from Gemini TTS (free tier, own key).
-    private val geminiKey = BuildConfig.GEMINI_API_KEY
+    // No secret is compiled into the APK. The optional Gemini key and the
+    // optional voicebox URL/token are typed into the app's own settings and
+    // kept on the phone, so a downloaded APK never carries a key.
+    private var geminiKey by mutableStateOf("")
     private val geminiModel = BuildConfig.GEMINI_TTS_MODEL
     private val geminiVoice = BuildConfig.GEMINI_TTS_VOICE
 
@@ -106,8 +105,8 @@ class MainActivity : ComponentActivity() {
 
     private var geminiWarningShown = false
 
-    private val voiceboxUrl = BuildConfig.VOICEBOX_URL.trimEnd('/')
-    private val voiceboxToken = BuildConfig.VOICEBOX_TOKEN
+    private var voiceboxUrl = ""
+    private var voiceboxToken = ""
     private val voiceboxVoice = BuildConfig.VOICEBOX_VOICE
 
     private val voiceExecutor = Executors.newSingleThreadExecutor()
@@ -207,6 +206,12 @@ class MainActivity : ComponentActivity() {
 
         nameSpelling = VoiceSettings.nameSpelling(this)
 
+        geminiKey = AppKeys.geminiKey(this)
+
+        voiceboxUrl = AppKeys.voiceboxUrl(this).trimEnd('/')
+
+        voiceboxToken = AppKeys.voiceboxToken(this)
+
         voiceRate = VoiceSettings.ratePercent(this)
 
         // Opening the app re-arms background listening after "باي جارفيس".
@@ -242,6 +247,11 @@ class MainActivity : ComponentActivity() {
                         voiceEngines = ttsEngines,
                         nameSpelling = nameSpelling,
                         ratePercent = voiceRate,
+                        geminiKey = geminiKey,
+                        onGeminiKeyChange = { value ->
+                            geminiKey = value
+                            AppKeys.setGeminiKey(this, value)
+                        },
                         onOpenVoicePicker = {
                             showVoicePicker = true
                         },
@@ -1802,6 +1812,8 @@ fun JarvisApp(
     voiceEngines: List<Pair<String, String>>,
     nameSpelling: String,
     ratePercent: Int,
+    geminiKey: String,
+    onGeminiKeyChange: (String) -> Unit,
     onOpenVoicePicker: () -> Unit,
     onCloseVoicePicker: () -> Unit,
     onSelectVoice: (String) -> Unit,
@@ -1841,6 +1853,8 @@ fun JarvisApp(
         voiceEngines = voiceEngines,
         nameSpelling = nameSpelling,
         ratePercent = ratePercent,
+        geminiKey = geminiKey,
+        onGeminiKeyChange = onGeminiKeyChange,
         onOpenVoicePicker = onOpenVoicePicker,
         onCloseVoicePicker = onCloseVoicePicker,
         onSelectVoice = onSelectVoice,

@@ -15,33 +15,13 @@ android {
         versionCode = 2
         versionName = "1.1"
 
-        // Free Edge-TTS voice (a voicebox-render service you own, or any
-        // compatible /speak endpoint). Both values are opt-in and never
-        // committed: they come from CI secrets or environment variables. With
-        // no URL the app never calls a third party and stays on Android TTS.
-        val voiceboxUrl =
-            (findProperty("VOICEBOX_URL") as String?)
-                ?: System.getenv("VOICEBOX_URL")
-                ?: ""
-
-        val voiceboxToken =
-            (findProperty("VOICEBOX_TOKEN") as String?)
-                ?: System.getenv("VOICEBOX_TOKEN")
-                ?: ""
-
-        // Gemini TTS: natural Egyptian Arabic on the free tier with the
-        // user's own AI Studio key. Also opt-in and never committed.
-        val geminiKey =
-            (findProperty("GEMINI_API_KEY") as String?)
-                ?: System.getenv("GEMINI_API_KEY")
-                ?: ""
-
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        // No secret is compiled into the build. The APK is published as a
+        // public download, so a key inside it would leak with it. The optional
+        // Gemini key and voicebox URL/token are typed into the app's own
+        // settings and kept on the phone (see AppKeys).
         buildConfigField("String", "GEMINI_TTS_MODEL", "\"gemini-3.8-flash-tts\"")
         buildConfigField("String", "GEMINI_TTS_VOICE", "\"Charon\"")
 
-        buildConfigField("String", "VOICEBOX_URL", "\"$voiceboxUrl\"")
-        buildConfigField("String", "VOICEBOX_TOKEN", "\"$voiceboxToken\"")
         buildConfigField("String", "VOICEBOX_VOICE", "\"ar-EG-ShakirNeural\"")
     }
 
