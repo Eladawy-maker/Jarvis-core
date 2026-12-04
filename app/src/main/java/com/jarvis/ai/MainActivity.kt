@@ -250,11 +250,11 @@ class MainActivity : ComponentActivity() {
         maybeStartWakeWord()
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
 
         super.onNewIntent(intent)
 
-        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) {
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) {
             introFinished = true
             requestStartupPermissions()
         }
