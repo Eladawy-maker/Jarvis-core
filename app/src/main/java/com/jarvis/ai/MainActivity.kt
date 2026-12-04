@@ -355,7 +355,21 @@ class MainActivity : ComponentActivity() {
 
                         if (!spokenText.isNullOrBlank()) {
                             retryDelay = 1200L
-                            sendToServer(spokenText)
+
+                            val actionReply = JarvisActionRouter.handle(
+                                this@MainActivity,
+                                spokenText
+                            )
+
+                            if (actionReply != null) {
+                                sendToServer(
+                                    "المستخدم قال: $spokenText. " +
+                                    "تم تنفيذ الأمر على الهاتف: $actionReply. " +
+                                    "رد عليه بتأكيد مختصر وطبيعي باللهجة المصرية."
+                                )
+                            } else {
+                                sendToServer(spokenText)
+                            }
                         } else {
                             scheduleListening(500L)
                         }
