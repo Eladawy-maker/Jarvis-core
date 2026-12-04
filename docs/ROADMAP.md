@@ -1,49 +1,55 @@
 # JARVIS CORE - Development Roadmap
 
 ## Phase 1: Project Foundation
+
 - [x] Create the GitHub repository.
-- [x] Create the README file.
-- [x] Document the system architecture.
-- [x] Create the project status document.
-- [ ] Finalize the development roadmap.
+- [x] Write the README and the architecture document.
+- [x] Keep the project status document current.
+- [x] Add CI that builds a debug APK on every push and pull request.
 
 ## Phase 2: Android Application
-- [ ] Create a native Android application.
-- [ ] Configure Kotlin.
-- [ ] Configure Jetpack Compose.
-- [ ] Build the main JARVIS interface.
+
+- [x] Create a native Android application (Kotlin, Jetpack Compose).
+- [x] Configure the build (`minSdk 26`, `compileSdk 35`, Kotlin 2.0, AGP 8.7).
+- [x] Build the main JARVIS interface (intro, particle orb, state animations).
+- [ ] Add a Gradle wrapper so the build is reproducible without a local Gradle install.
+- [ ] Split `MainActivity` into UI, voice, networking and audio layers.
 
 ## Phase 3: Voice Interaction
-- [ ] Implement speech recognition.
-- [ ] Support Egyptian Arabic (ar-EG).
-- [ ] Implement natural voice responses.
-- [ ] Improve response speed and latency.
+
+- [x] Speech recognition in `ar-EG`.
+- [x] Continuous listening with automatic restart.
+- [x] Natural voice replies (server audio, Android TTS fallback).
+- [ ] Wake word.
+- [ ] Lower latency: partial results and streaming instead of listen-wait-speak.
+- [ ] Stop listening when the app is in the background (or move it into a foreground service).
 
 ## Phase 4: AI Brain
-- [ ] Connect a secure AI backend.
-- [ ] Implement conversation management.
-- [ ] Add persistent conversation memory.
-- [ ] Support natural conversations.
+
+- [x] Connect a secure AI backend (Cloudflare Worker).
+- [ ] Version the server source in a repository.
+- [ ] Persistent conversation memory.
+- [ ] User settings for model and voice.
 
 ## Phase 5: Android Integration
-- [ ] Add permission-based device controls.
-- [ ] Integrate notifications.
-- [ ] Add supported calling and messaging actions.
-- [ ] Implement alarms and reminders.
+
+- [x] Permission-based device actions: camera app, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, search, dialing, browser.
+- [ ] Notifications and reminders.
+- [ ] Message sending with explicit confirmation.
+- [ ] Contact-aware calling ("call Mohamed").
 
 ## Phase 6: Vision System
-- [ ] Integrate camera access.
-- [ ] Implement image understanding.
-- [ ] Explore hand gesture recognition.
+
+- [ ] Camera access from inside the app.
+- [ ] Image understanding.
+- [ ] Hand gesture recognition.
 
 ## Phase 7: Testing and Optimization
-- [ ] Test all features.
-- [ ] Improve reliability and performance.
-- [ ] Optimize battery usage.
-- [ ] Prepare a stable release.
+
+- [ ] Unit tests for the action router and the server client.
+- [ ] Battery and latency profiling.
+- [ ] Tagged releases with a signed APK.
 
 ## Development Rule
 
-Every phase must be implemented and tested before moving to the next phase.
-
-Security, privacy, and user permission must be respected throughout development.
+Every phase is implemented and tested before the next one starts. Security, privacy and explicit user permission are respected throughout.

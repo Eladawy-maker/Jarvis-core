@@ -1,44 +1,36 @@
 # JARVIS CORE - Project Status
 
+_Last updated: 4 December 2026._
+
 ## 1. Current Stage
 
-Project planning and foundation.
+Working prototype. The Android app exists, builds in CI, and can hold a spoken conversation end to end.
 
-## 2. Completed Tasks
+## 2. What Is Done
 
-- [x] Created the private GitHub repository.
-- [x] Created the project README.
-- [x] Created the initial system architecture document.
+- [x] GitHub repository and CI (debug APK built on every push to `main` and every pull request).
+- [x] Android app: Kotlin, Jetpack Compose, `minSdk 26`, `compileSdk 35`.
+- [x] Interface: cinematic intro plus a particle orb that follows the assistant state (listening / thinking / speaking / waiting), tap to interrupt.
+- [x] Voice input: continuous `ar-EG` speech recognition with automatic restart.
+- [x] Server round trip: transcript sent to the Cloudflare Worker, reply and audio returned.
+- [x] Voice output: plays the returned audio, falls back to Android TTS in `ar-EG` when it is missing or fails.
+- [x] On-device actions through `JarvisActionRouter`: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser.
+- [x] Architecture, roadmap and status documents.
 
-## 3. Current Work
+## 3. Known Gaps
 
-- [ ] Complete project documentation.
-- [ ] Define the Android project structure.
-- [ ] Prepare the development environment.
+- [ ] No Gradle wrapper in the repo; CI installs Gradle itself, so local builds depend on the machine.
+- [ ] No tests, and no `ViewModel` / repository split: UI, networking and audio all live in `MainActivity`.
+- [ ] The recognizer is not stopped when the app goes to the background (only in `onDestroy`).
+- [ ] The server URL is hardcoded and there is no settings screen.
+- [ ] `CAMERA` and `POST_NOTIFICATIONS` are declared but unused: no camera, vision or notification features yet.
+- [ ] The server (Cloudflare Worker) source is not in this repository.
+- [ ] No wake word and no streaming: each turn is listen, wait, speak.
 
-## 4. Upcoming Development
+## 4. Next
 
-- [ ] Create the Android application.
-- [ ] Set up Kotlin and Jetpack Compose.
-- [ ] Build the futuristic JARVIS interface.
-- [ ] Implement speech recognition.
-- [ ] Implement natural Arabic voice responses.
-- [ ] Connect the AI backend.
-- [ ] Add conversation memory.
-- [ ] Integrate Android device controls.
-- [ ] Add camera and vision capabilities.
-
-## 5. Development Principles
-
-- Build one feature at a time.
-- Test every feature before moving forward.
-- Keep working versions safe.
-- Never expose API keys.
-- Respect Android permissions and privacy.
-- Document important changes.
-
-## 6. Current Status
-
-Documentation is being prepared.
-
-No Android application code has been implemented yet.
+- Wake word and a foreground service so the assistant can listen while the app is in the background.
+- Settings screen: server URL, voice, TTS engine.
+- Camera and vision.
+- Notifications and reminders.
+- A test suite for the action router.
