@@ -32,6 +32,7 @@ jobs:
         # The free Edge-TTS voice needs the voicebox token. When the repository
         # secret is missing the build still works and the app uses Android TTS.
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOICEBOX_URL: ${{ secrets.VOICEBOX_URL }}
           VOICEBOX_TOKEN: ${{ secrets.VOICEBOX_TOKEN }}
         run: gradle assembleDebug

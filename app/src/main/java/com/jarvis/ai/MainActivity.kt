@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -92,6 +93,16 @@ class MainActivity : ComponentActivity() {
     // Free voice: Edge-TTS through the user's own voicebox-render service.
     // The token comes from the build (CI secret or a local env var), never
     // from the repository.
+    // Natural Egyptian Arabic voice from Gemini TTS (free tier, own key).
+    private val geminiKey = BuildConfig.GEMINI_API_KEY
+    private val geminiModel = BuildConfig.GEMINI_TTS_MODEL
+    private val geminiVoice = BuildConfig.GEMINI_TTS_VOICE
+
+    @Volatile
+    private var geminiStatus = 0
+
+    private var geminiWarningShown = false
+
     private val voiceboxUrl = BuildConfig.VOICEBOX_URL.trimEnd('/')
     private val voiceboxToken = BuildConfig.VOICEBOX_TOKEN
     private val voiceboxVoice = BuildConfig.VOICEBOX_VOICE
@@ -739,12 +750,12 @@ class MainActivity : ComponentActivity() {
     }
 
     // ==============================
-    // VOICE OUT: ELEVENLABS -> VOICEBOX -> ANDROID TTS
+    // VOICE OUT: ELEVENLABS -> GEMINI -> VOICEBOX -> ANDROID TTS
     // ==============================
 
     /**
-     * Speaks text with the free Edge-TTS service when it is configured, and
-     * falls back to Android TTS when it is not or when it fails.
+     * Speaks text with the first configured natural voice: Gemini TTS, then a
+     * voicebox Edge-TTS service, then Android's own TTS.
      */
     private fun speakText(text: String) {
 
@@ -754,12 +765,227 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        if (voiceboxUrl.isBlank() || voiceboxToken.isBlank()) {
-            speakFallback(text)
+        if (geminiKey.isNotBlank()) {
+            requestGeminiAudio(text)
             return
         }
 
-        requestVoiceboxAudio(text)
+        if (hasVoicebox()) {
+            requestVoiceboxAudio(text)
+            return
+        }
+
+        speakFallback(text)
+    }
+
+    private fun hasVoicebox(): Boolean =
+        voiceboxUrl.isNotBlank() && voiceboxToken.isNotBlank()
+
+    // ==============================
+    // GEMINI TTS
+    // ==============================
+
+    private fun requestGeminiAudio(text: String) {
+
+        voiceExecutor.execute {
+
+            val audio = fetchGeminiAudio(text)
+
+            runOnUiThread {
+
+                if (destroyed) return@runOnUiThread
+
+                if (audio != null && audio.isNotEmpty()) {
+                    playJarvisAudio(audio, "audio/wav", text)
+                } else {
+                    if (!geminiWarningShown && geminiStatus != 0) {
+                        geminiWarningShown = true
+                        showMessage(
+                            "صوت Gemini مش شغال (HTTP $geminiStatus) - هستخدم صوت الأندرويد."
+                        )
+                    }
+
+                    if (hasVoicebox()) {
+                        requestVoiceboxAudio(text)
+                    } else {
+                        speakFallback(text)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchGeminiAudio(text: String): ByteArray? {
+        return fetchGeminiInteraction(text) ?: fetchGeminiGenerateContent(text)
+    }
+
+    /** Interactions API: unary replies come back as a complete WAV. */
+    private fun fetchGeminiInteraction(text: String): ByteArray? {
+
+        val body = JSONObject()
+            .put("model", geminiModel)
+            .put(
+                "input",
+                JSONArray().put(
+                    JSONObject()
+                        .put("type", "user_input")
+                        .put(
+                            "content",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("type", "text")
+                                    .put("text", text.take(2000))
+                            )
+                        )
+                )
+            )
+            .put("response_format", JSONObject().put("type", "audio"))
+            .put(
+                "generation_config",
+                JSONObject().put(
+                    "speech_config",
+                    JSONArray().put(JSONObject().put("voice", geminiVoice))
+                )
+            )
+            .toString()
+
+        val response = postGemini(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            body
+        ) ?: return null
+
+        val steps = JSONObject(response).optJSONArray("steps") ?: return null
+
+        for (i in 0 until steps.length()) {
+            val contents = steps.optJSONObject(i)?.optJSONArray("content") ?: continue
+            for (j in 0 until contents.length()) {
+                val data = contents.optJSONObject(j)?.optString("data", "") ?: ""
+                if (data.isNotBlank()) return Base64.decode(data, Base64.DEFAULT)
+            }
+        }
+
+        return null
+    }
+
+    /** Fallback: generateContent returns raw 24 kHz PCM, wrapped here. */
+    private fun fetchGeminiGenerateContent(text: String): ByteArray? {
+
+        val body = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", text.take(2000)))
+                    )
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
+                    .put(
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", geminiVoice)
+                            )
+                        )
+                    )
+            )
+            .toString()
+
+        val response = postGemini(
+            "https://generativelanguage.googleapis.com/v1beta/models/$geminiModel:generateContent",
+            body
+        ) ?: return null
+
+        val candidates = JSONObject(response).optJSONArray("candidates") ?: return null
+        val parts = candidates.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts") ?: return null
+
+        for (i in 0 until parts.length()) {
+            val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+            val data = inline.optString("data", "")
+            if (data.isBlank()) continue
+
+            val pcm = Base64.decode(data, Base64.DEFAULT)
+            val mimeType = inline.optString("mimeType", "")
+
+            return if (mimeType.contains("wav", ignoreCase = true)) {
+                pcm
+            } else {
+                wrapPcmAsWav(pcm, 24000)
+            }
+        }
+
+        return null
+    }
+
+    private fun postGemini(url: String, body: String): String? {
+
+        var connection: HttpURLConnection? = null
+
+        return try {
+            connection = URL(url).openConnection() as HttpURLConnection
+
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 45000
+            connection.doOutput = true
+            connection.useCaches = false
+
+            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connection.setRequestProperty("x-goog-api-key", geminiKey)
+
+            connection.outputStream.use { output ->
+                output.write(body.toByteArray(Charsets.UTF_8))
+                output.flush()
+            }
+
+            geminiStatus = connection.responseCode
+
+            if (geminiStatus !in 200..299) return null
+
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 44-byte RIFF header so MediaPlayer can play raw PCM. */
+    private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int): ByteArray {
+
+        val channels = 1
+        val bitsPerSample = 16
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+
+        val header = java.nio.ByteBuffer.allocate(44)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+        header.put("RIFF".toByteArray(Charsets.US_ASCII))
+        header.putInt(36 + pcm.size)
+        header.put("WAVE".toByteArray(Charsets.US_ASCII))
+        header.put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16)
+        header.putShort(1)
+        header.putShort(channels.toShort())
+        header.putInt(sampleRate)
+        header.putInt(byteRate)
+        header.putShort((channels * bitsPerSample / 8).toShort())
+        header.putShort(bitsPerSample.toShort())
+        header.put("data".toByteArray(Charsets.US_ASCII))
+        header.putInt(pcm.size)
+
+        return header.array() + pcm
     }
 
     private fun requestVoiceboxAudio(text: String) {

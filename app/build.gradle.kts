@@ -29,6 +29,17 @@ android {
                 ?: System.getenv("VOICEBOX_TOKEN")
                 ?: ""
 
+        // Gemini TTS: natural Egyptian Arabic on the free tier with the
+        // user's own AI Studio key. Also opt-in and never committed.
+        val geminiKey =
+            (findProperty("GEMINI_API_KEY") as String?)
+                ?: System.getenv("GEMINI_API_KEY")
+                ?: ""
+
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        buildConfigField("String", "GEMINI_TTS_MODEL", "\"gemini-3.8-flash-tts\"")
+        buildConfigField("String", "GEMINI_TTS_VOICE", "\"Charon\"")
+
         buildConfigField("String", "VOICEBOX_URL", "\"$voiceboxUrl\"")
         buildConfigField("String", "VOICEBOX_TOKEN", "\"$voiceboxToken\"")
         buildConfigField("String", "VOICEBOX_VOICE", "\"ar-EG-ShakirNeural\"")
