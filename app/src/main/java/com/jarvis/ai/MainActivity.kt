@@ -20,30 +20,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1351,294 +1335,26 @@ fun JarvisApp(
 
     var introComplete by remember { mutableStateOf(false) }
 
-    val titleProgress by animateFloatAsState(
-        targetValue = if (introComplete) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 1800,
-            easing = FastOutSlowInEasing
-        ),
-        label = "title"
-    )
-
-    val orbProgress by animateFloatAsState(
+    val hudProgress by animateFloatAsState(
         targetValue = if (introComplete) 1f else 0f,
         animationSpec = tween(
             durationMillis = 2400,
-            delayMillis = 900,
             easing = FastOutSlowInEasing
         ),
-        label = "orb"
+        label = "hud"
     )
 
     LaunchedEffect(Unit) {
-        delay(1700)
+        delay(1500)
         introComplete = true
 
         delay(1900)
         onIntroFinished()
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-        contentAlignment = Alignment.Center
-    ) {
-
-        val screenHeight = maxHeight
-
-        androidx.compose.foundation.text.BasicText(
-            text = "JARVIS",
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(
-                    y = screenHeight * (0.39f * (1f - titleProgress))
-                )
-                .graphicsLayer {
-                    scaleX = 1f - (0.48f * titleProgress)
-                    scaleY = 1f - (0.48f * titleProgress)
-                    alpha = 1f - (0.15f * titleProgress)
-                },
-            style = TextStyle(
-                color = Color(0xFFDCEBFF),
-                fontSize = 48.sp,
-                letterSpacing = 9.sp,
-                fontWeight = FontWeight.Light
-            )
-        )
-
-        if (orbProgress > 0f) {
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(390.dp)
-                    .align(Alignment.Center)
-                    .graphicsLayer {
-                        alpha = orbProgress
-                        scaleX = 0.65f + orbProgress * 0.35f
-                        scaleY = 0.65f + orbProgress * 0.35f
-                    }
-                    .clickable(
-                        enabled = state == JarvisState.SPEAKING
-                    ) {
-                        onInterrupt()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-
-                JarvisNanoOrb(
-                    state = state,
-                    formation = orbProgress
-                )
-            }
-        }
-    }
-}
-
-/* =================================
-   NANO PARTICLE ORB
-================================= */
-
-private data class NanoParticle(
-    val x: Float,
-    val y: Float,
-    val z: Float
-)
-
-@Composable
-fun JarvisNanoOrb(
-    state: JarvisState,
-    formation: Float
-) {
-
-    val particleCount = 360
-
-    val particles = remember {
-        List(particleCount) { index ->
-
-            val y =
-                1f - (index.toFloat() / (particleCount - 1)) * 2f
-
-            val radius = sqrt(1f - y * y)
-            val angle = index * 2.399963f
-
-            NanoParticle(
-                x = cos(angle) * radius,
-                y = y,
-                z = sin(angle) * radius
-            )
-        }
-    }
-
-    val transition = rememberInfiniteTransition(
-        label = "nano"
+    JarvisHudScreen(
+        state = state,
+        formation = hudProgress,
+        onInterrupt = onInterrupt
     )
-
-    val animatedPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f * PI.toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 9000,
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-
-    val speakingPulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 1100,
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
-    val isSpeaking = state == JarvisState.SPEAKING
-
-    val rotation =
-        if (isSpeaking) animatedPhase * 0.22f else 0f
-
-    val pulse =
-        if (isSpeaking) speakingPulse else 1f
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(360.dp)
-    ) {
-
-        val centerX = size.width / 2f
-        val centerY = size.height / 2f
-
-        val orbRadius = size.minDimension * 0.36f
-
-        val blue = Color(0xFF8BCBFF)
-        val silver = Color(0xFFDCEBFF)
-        val deepBlue = Color(0xFF3989D6)
-
-        val projected = ArrayList<androidx.compose.ui.geometry.Offset>(
-            particleCount
-        )
-
-        particles.forEach { particle ->
-
-            val rotatedX =
-                particle.x * cos(rotation) -
-                particle.z * sin(rotation)
-
-            val rotatedZ =
-                particle.x * sin(rotation) +
-                particle.z * cos(rotation)
-
-            val perspective = 1f / (1.5f - rotatedZ * 0.35f)
-
-            val x = centerX +
-                rotatedX * orbRadius * perspective * pulse * formation
-
-            val y = centerY +
-                particle.y * orbRadius * perspective * pulse * formation
-
-            projected.add(
-                androidx.compose.ui.geometry.Offset(x, y)
-            )
-        }
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0x332E8FE8),
-                    Color(0x183B9EEB),
-                    Color.Transparent
-                ),
-                center = androidx.compose.ui.geometry.Offset(
-                    centerX,
-                    centerY
-                ),
-                radius = orbRadius * 1.55f
-            ),
-            radius = orbRadius * 1.55f
-        )
-
-        for (i in particles.indices) {
-
-            val first = projected[i]
-
-            val neighbors = listOf(
-                (i + 1) % particleCount,
-                (i + 7) % particleCount
-            )
-
-            neighbors.forEach { next ->
-
-                val second = projected[next]
-
-                drawLine(
-                    color = blue.copy(
-                        alpha = 0.20f * formation
-                    ),
-                    start = first,
-                    end = second,
-                    strokeWidth = 0.65f
-                )
-            }
-        }
-
-        particles.forEachIndexed { index, particle ->
-
-            val point = projected[index]
-
-            val depthAlpha =
-                (0.45f + (particle.z + 1f) * 0.25f) * formation
-
-            val particleSize =
-                (1.2f + (particle.z + 1f) * 1.2f) * formation
-
-            val particleColor =
-                if (index % 5 == 0) silver else blue
-
-            drawCircle(
-                color = particleColor.copy(
-                    alpha = depthAlpha.coerceIn(0f, 1f)
-                ),
-                radius = particleSize,
-                center = point
-            )
-
-            if (index % 17 == 0) {
-                drawCircle(
-                    color = deepBlue.copy(alpha = 0.18f),
-                    radius = particleSize * 4f,
-                    center = point
-                )
-            }
-        }
-
-        drawCircle(
-            color = silver.copy(alpha = 0.28f * formation),
-            radius = orbRadius * pulse,
-            center = androidx.compose.ui.geometry.Offset(
-                centerX,
-                centerY
-            ),
-            style = Stroke(width = 1.1f)
-        )
-
-        drawCircle(
-            color = blue.copy(alpha = 0.14f * formation),
-            radius = orbRadius * 1.12f,
-            center = androidx.compose.ui.geometry.Offset(
-                centerX,
-                centerY
-            ),
-            style = Stroke(width = 0.7f)
-        )
-    }
 }
