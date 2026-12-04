@@ -115,13 +115,16 @@ class MainActivity : ComponentActivity() {
 
     private var voiceboxWarningShown = false
 
-    private companion object {
+    companion object {
         /**
          * Sent with every conversation turn so the model stops claiming it has
          * no permission: the app does have device actions, it just runs them
          * itself before the text ever reaches the server.
          */
         const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
+
+        /** Set when the wake word service brought the app up. */
+        const val EXTRA_WAKE = "com.jarvis.ai.EXTRA_WAKE"
 
         // Free, offline neural engines we prefer when the user installed one.
         val NEURAL_TTS_ENGINES = listOf(
@@ -185,6 +188,7 @@ class MainActivity : ComponentActivity() {
             if (granted) {
                 initializeSpeechRecognizer()
                 startListening()
+                maybeStartWakeWord()
             } else {
                 showMessage(
                     "لازم تسمح لجارفيس باستخدام الميكروفون: الإعدادات، التطبيقات، JARVIS، الصلاحيات، الميكروفون."
@@ -196,11 +200,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val wokeByVoice = intent?.getBooleanExtra(EXTRA_WAKE, false) == true
+
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
 
         initializeTextToSpeech()
         warmUpVoicebox()
+
+        if (wokeByVoice) {
+            introFinished = true
+            handler.post { requestStartupPermissions() }
+        }
 
         setContent {
             MaterialTheme {
@@ -220,6 +231,32 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+
+        super.onStart()
+
+        // The app itself owns the microphone while it is on screen; the wake
+        // word service only needs it in the background.
+        JarvisWakeWordService.stop(this)
+    }
+
+    override fun onStop() {
+
+        super.onStop()
+
+        maybeStartWakeWord()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+
+        super.onNewIntent(intent)
+
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) {
+            introFinished = true
+            requestStartupPermissions()
         }
     }
 
@@ -444,6 +481,8 @@ class MainActivity : ComponentActivity() {
 
         checkMicrophonePermission()
 
+        maybeStartWakeWord()
+
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -452,6 +491,21 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(
                 Manifest.permission.POST_NOTIFICATIONS
             )
+        }
+    }
+
+    /**
+     * Runs the wake word listener for as long as the microphone is allowed.
+     * Android 14+ only lets a microphone foreground service start while the
+     * app is in front, which is why this is called from the app itself.
+     */
+    private fun maybeStartWakeWord() {
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            JarvisWakeWordService.start(this)
         }
     }
 
