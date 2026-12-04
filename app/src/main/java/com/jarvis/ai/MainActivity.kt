@@ -109,6 +109,8 @@ class MainActivity : ComponentActivity() {
          * no permission: the app does have device actions, it just runs them
          * itself before the text ever reaches the server.
          */
+        const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
+
         const val DEVICE_CAPABILITIES_NOTE =
             "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
                 "فتح الكاميرا، الإعدادات، الواي فاي، البلوتوث، المنبه، الخرايط، يوتيوب، واتساب، " +
@@ -178,60 +180,114 @@ class MainActivity : ComponentActivity() {
 
     private fun initializeTextToSpeech() {
 
-        textToSpeech = TextToSpeech(this) { status ->
+        // The init callback can fire before the constructor returns, so the
+        // real setup runs after this method has assigned textToSpeech.
+        val listener = TextToSpeech.OnInitListener { status ->
+            handler.post { onTextToSpeechReady(status) }
+        }
 
-            if (status == TextToSpeech.SUCCESS) {
+        // Prefer Google's engine: on phones that ship another TTS engine the
+        // default voice is the robotic one.
+        textToSpeech = if (hasGoogleTtsEngine()) {
+            TextToSpeech(this, listener, GOOGLE_TTS_ENGINE)
+        } else {
+            TextToSpeech(this, listener)
+        }
+    }
 
-                val result = textToSpeech?.setLanguage(
-                    Locale("ar", "EG")
-                )
+    private fun onTextToSpeechReady(status: Int) {
 
-                ttsReady =
-                    result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
+        if (status != TextToSpeech.SUCCESS) {
+            ttsReady = false
+            return
+        }
 
-                textToSpeech?.setSpeechRate(0.95f)
-                textToSpeech?.setPitch(0.95f)
+        configureTextToSpeech()
 
-                textToSpeech?.setOnUtteranceProgressListener(
-                    object : UtteranceProgressListener() {
+        textToSpeech?.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
 
-                        override fun onStart(utteranceId: String?) {
-                            runOnUiThread {
-                                if (!destroyed) {
-                                    speechInProgress = true
-                                    jarvisState = JarvisState.SPEAKING
-                                }
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
-                        }
-
-                        override fun onError(
-                            utteranceId: String?,
-                            errorCode: Int
-                        ) {
-                            runOnUiThread {
-                                finishSpeaking()
-                            }
+                override fun onStart(utteranceId: String?) {
+                    runOnUiThread {
+                        if (!destroyed) {
+                            speechInProgress = true
+                            jarvisState = JarvisState.SPEAKING
                         }
                     }
-                )
-            } else {
-                ttsReady = false
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
+
+                override fun onError(
+                    utteranceId: String?,
+                    errorCode: Int
+                ) {
+                    runOnUiThread {
+                        finishSpeaking()
+                    }
+                }
             }
+        )
+    }
+
+    private fun hasGoogleTtsEngine(): Boolean {
+        return try {
+            packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+            true
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
         }
+    }
+
+    /** Arabic first, then the best available ar voice on the device. */
+    private fun configureTextToSpeech() {
+
+        val tts = textToSpeech ?: return
+
+        var result = tts.setLanguage(Locale("ar", "EG"))
+
+        if (result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            result = tts.setLanguage(Locale("ar"))
+        }
+
+        ttsReady =
+            result != TextToSpeech.LANG_MISSING_DATA &&
+            result != TextToSpeech.LANG_NOT_SUPPORTED
+
+        try {
+            val arabicVoices = tts.voices?.filter { it.locale.language == "ar" }
+
+            val preferred = arabicVoices?.firstOrNull {
+                it.locale.country.equals("EG", ignoreCase = true) &&
+                    !it.isNetworkConnectionRequired
+            } ?: arabicVoices?.firstOrNull {
+                it.locale.country.equals("EG", ignoreCase = true)
+            } ?: arabicVoices?.firstOrNull {
+                it.locale.country.equals("SA", ignoreCase = true)
+            }
+
+            if (preferred != null) {
+                tts.voice = preferred
+            }
+        } catch (e: Exception) {
+            // Keep the language default.
+        }
+
+        tts.setSpeechRate(0.98f)
+        tts.setPitch(1.0f)
     }
 
     private fun speakFallback(text: String) {
@@ -698,7 +754,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        if (voiceboxToken.isBlank()) {
+        if (voiceboxUrl.isBlank() || voiceboxToken.isBlank()) {
             speakFallback(text)
             return
         }
@@ -792,7 +848,7 @@ class MainActivity : ComponentActivity() {
     /** Render's free tier sleeps; a ping at launch makes the first reply fast. */
     private fun warmUpVoicebox() {
 
-        if (voiceboxToken.isBlank()) return
+        if (voiceboxUrl.isBlank() || voiceboxToken.isBlank()) return
 
         voiceExecutor.execute {
             try {
