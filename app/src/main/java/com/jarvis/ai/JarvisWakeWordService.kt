@@ -25,6 +25,10 @@ import android.speech.SpeechRecognizer
  * with a permanent notification, and since Android 14 a microphone foreground
  * service can only be started while the app is in the foreground. That is why
  * the service is started from the app and not from a boot receiver.
+ *
+ * The service never listens while the app itself is on screen: [MicGate] hands
+ * the microphone to the activity and this service waits. Retries back off so a
+ * busy or broken recognizer cannot turn into a restart storm.
  */
 class JarvisWakeWordService : Service() {
 
@@ -34,44 +38,71 @@ class JarvisWakeWordService : Service() {
 
     private var listening = false
 
-    private var restartDelay = 1500L
+    private var restartPending = false
+
+    private var restartDelay = MIN_RESTART_DELAY
 
     private var pausedUntil = 0L
+
+    private var graceStartPending = false
+
+    private val gateListener: (Int) -> Unit = { owner ->
+
+        handler.post {
+            when (owner) {
+                MicGate.OWNER_ACTIVITY -> pauseListening()
+                MicGate.OWNER_NONE -> resumeListening()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
 
         createChannel()
         startAsForeground()
-        startListening()
+
+        running = true
+
+        MicGate.register(gateListener)
+
+        // The app may already be on screen when the system recreates us.
+        if (!MicGate.isActivityForeground()) {
+            resumeListening()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
         if (intent?.action == ACTION_STOP) {
+            pauseListening()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        if (!listening) startListening()
+        if (!MicGate.isActivityForeground()) {
+            resumeListening()
+        }
 
-        return START_STICKY
+        // Never let Android restart us on its own: a microphone foreground
+        // service cannot legally start from the background on Android 14+,
+        // and a sticky restart would just crash in a loop.
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
 
+        running = false
+
+        MicGate.unregister(gateListener)
+
         handler.removeCallbacksAndMessages(null)
 
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (e: Exception) {
-        }
+        stopListening()
 
-        recognizer = null
-        listening = false
+        MicGate.release(MicGate.OWNER_SERVICE)
 
         super.onDestroy()
     }
@@ -141,14 +172,20 @@ class JarvisWakeWordService : Service() {
 
         val notification = buildNotification()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            // Android 14+ refuses a microphone foreground service that starts
+            // from the background. Better to die quietly than to loop.
+            stopSelf()
         }
     }
 
@@ -156,18 +193,84 @@ class JarvisWakeWordService : Service() {
     // LISTENING LOOP
     // ==============================
 
+    /**
+     * Waits a moment before taking the microphone. Android fires onStart and
+     * onStop around permission dialogs, the camera and the keyboard, so an
+     * immediate grab turns into open/close churn.
+     */
+    private fun resumeListening() {
+
+        if (MicGate.isActivityForeground()) return
+
+        handler.removeCallbacks(graceStart)
+
+        graceStartPending = true
+
+        handler.postDelayed(graceStart, START_GRACE)
+    }
+
+    private val graceStart = Runnable {
+
+        graceStartPending = false
+
+        if (MicGate.isActivityForeground()) return@Runnable
+
+        if (!MicGate.acquire(MicGate.OWNER_SERVICE)) return@Runnable
+
+        startListening()
+    }
+
+    private fun pauseListening() {
+
+        handler.removeCallbacks(restart)
+        handler.removeCallbacks(graceStart)
+        restartPending = false
+        graceStartPending = false
+
+        stopListening()
+
+        MicGate.release(MicGate.OWNER_SERVICE)
+    }
+
+    private fun stopListening() {
+
+        listening = false
+
+        try {
+            recognizer?.cancel()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startListening() {
 
-        if (listening) return
+        if (listening || restartPending || graceStartPending) return
+
+        val now = System.currentTimeMillis()
+
+        if (now < pausedUntil) {
+            scheduleRestart(pausedUntil - now)
+            return
+        }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             stopSelf()
             return
         }
 
+        if (MicGate.busyFor(MicGate.OWNER_SERVICE)) return
+
+        if (!MicGate.acquire(MicGate.OWNER_SERVICE)) return
+
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
-                it.setRecognitionListener(listener)
+            try {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
+                    it.setRecognitionListener(listener)
+                }
+            } catch (e: Exception) {
+                MicGate.release(MicGate.OWNER_SERVICE)
+                scheduleRestart(nextBackoff())
+                return
             }
         }
 
@@ -188,7 +291,8 @@ class JarvisWakeWordService : Service() {
             recognizer?.startListening(intent)
         } catch (e: Exception) {
             listening = false
-            scheduleRestart()
+            MicGate.release(MicGate.OWNER_SERVICE)
+            scheduleRestart(nextBackoff())
         }
     }
 
@@ -196,14 +300,33 @@ class JarvisWakeWordService : Service() {
 
         handler.removeCallbacks(restart)
 
+        restartPending = true
+
         handler.postDelayed(restart, delay)
     }
 
-    private val restart = Runnable { startListening() }
+    /** Doubles the wait after a failure, up to [MAX_RESTART_DELAY]. */
+    private fun nextBackoff(): Long {
+
+        restartDelay = (restartDelay * 2).coerceAtMost(MAX_RESTART_DELAY)
+
+        return restartDelay
+    }
+
+    private fun resetBackoff() {
+        restartDelay = MIN_RESTART_DELAY
+    }
+
+    private val restart = Runnable {
+        restartPending = false
+        startListening()
+    }
 
     private val listener = object : RecognitionListener {
 
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) {
+            resetBackoff()
+        }
 
         override fun onBeginningOfSpeech() {}
 
@@ -217,29 +340,42 @@ class JarvisWakeWordService : Service() {
 
             listening = false
 
-            // No match and silence are the normal case for a wake word.
+            MicGate.release(MicGate.OWNER_SERVICE)
+
+            // No match and silence are the normal case for a wake word: retry
+            // soon. Anything else is a real problem: back off.
             val quick = error == SpeechRecognizer.ERROR_NO_MATCH ||
                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
-            scheduleRestart(if (quick) 700L else restartDelay)
+            if (quick) {
+                resetBackoff()
+                scheduleRestart(QUICK_RESTART_DELAY)
+            } else {
+                scheduleRestart(nextBackoff())
+            }
         }
 
         override fun onResults(results: Bundle?) {
 
             listening = false
 
-            check(results)
+            MicGate.release(MicGate.OWNER_SERVICE)
 
-            scheduleRestart(900L)
+            resetBackoff()
+
+            if (!check(results)) {
+                scheduleRestart(QUICK_RESTART_DELAY)
+            }
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
 
             if (check(partialResults)) {
                 listening = false
+
                 try {
                     recognizer?.cancel()
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                 }
             }
         }
@@ -268,9 +404,13 @@ class JarvisWakeWordService : Service() {
 
     private fun onWakeWord() {
 
-        pausedUntil = System.currentTimeMillis() + 4000L
+        pausedUntil = System.currentTimeMillis() + WAKE_PAUSE
 
-        restartDelay = 1500L
+        resetBackoff()
+
+        // Hand the microphone over before the app comes up, so the app's own
+        // recognizer does not collide with ours.
+        MicGate.release(MicGate.OWNER_SERVICE)
 
         val launch = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -280,19 +420,38 @@ class JarvisWakeWordService : Service() {
 
         try {
             startActivity(launch)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
 
-        scheduleRestart(3500L)
+        // If the app never comes up, listen again once the pause is over. If
+        // the app does come up, the gate keeps us quiet until it leaves.
+        scheduleRestart(WAKE_PAUSE)
     }
 
     companion object {
 
         const val ACTION_STOP = "com.jarvis.ai.STOP_WAKE_WORD"
 
+        /** True while the service exists, so the app does not start it twice. */
+        @Volatile
+        var running = false
+
         private const val CHANNEL_ID = "jarvis_wake_word"
 
         private const val NOTIFICATION_ID = 42
+
+        /** Wait before the very first retry, and after every success. */
+        private const val MIN_RESTART_DELAY = 2000L
+
+        private const val MAX_RESTART_DELAY = 30000L
+
+        private const val QUICK_RESTART_DELAY = 800L
+
+        /** Quiet time after a wake so the service does not hear the app. */
+        private const val WAKE_PAUSE = 6000L
+
+        /** Settle time before the service takes the microphone. */
+        private const val START_GRACE = 1200L
 
         fun start(context: Context) {
             try {
@@ -302,14 +461,14 @@ class JarvisWakeWordService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
         }
 
         fun stop(context: Context) {
             try {
                 context.stopService(Intent(context, JarvisWakeWordService::class.java))
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
         }
 
