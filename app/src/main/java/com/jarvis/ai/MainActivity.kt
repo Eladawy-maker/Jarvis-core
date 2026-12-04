@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -122,6 +123,11 @@ class MainActivity : ComponentActivity() {
          */
         const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
 
+        // Free, offline neural engines we prefer when the user installed one.
+        val NEURAL_TTS_ENGINES = listOf(
+            "com.k2fsa.sherpa.onnx.tts.engine"
+        )
+
         const val DEVICE_CAPABILITIES_NOTE =
             "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
                 "فتح الكاميرا، الإعدادات، الواي فاي، البلوتوث، المنبه، الخرايط، يوتيوب، واتساب، " +
@@ -141,6 +147,36 @@ class MainActivity : ComponentActivity() {
         val audioError: String
     )
 
+    private var pendingCameraCommand: String? = null
+
+    private var geminiFailures = 0
+
+    private var voiceSetupNoticeShown = false
+
+    private var activeTtsEngine: String? = null
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+
+            val pending = pendingCameraCommand
+            pendingCameraCommand = null
+
+            if (granted && pending != null) {
+                handleSpokenText(pending)
+            } else if (!granted) {
+                speakText(
+                    "محتاج تسمح بالكاميرا الأول: الإعدادات، التطبيقات، JARVIS، الصلاحيات، الكاميرا."
+                )
+            }
+        }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { }
+
     private val microphonePermissionLauncher =
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
@@ -150,7 +186,9 @@ class MainActivity : ComponentActivity() {
                 initializeSpeechRecognizer()
                 startListening()
             } else {
-                showMessage("لازم تسمح لجارفيس باستخدام الميكروفون.")
+                showMessage(
+                    "لازم تسمح لجارفيس باستخدام الميكروفون: الإعدادات، التطبيقات، JARVIS، الصلاحيات، الميكروفون."
+                )
                 jarvisState = JarvisState.WAITING
             }
         }
@@ -174,7 +212,7 @@ class MainActivity : ComponentActivity() {
                         state = jarvisState,
                         onIntroFinished = {
                             introFinished = true
-                            checkMicrophonePermission()
+                            requestStartupPermissions()
                         },
                         onInterrupt = {
                             interruptJarvis()
@@ -197,10 +235,15 @@ class MainActivity : ComponentActivity() {
             handler.post { onTextToSpeechReady(status) }
         }
 
-        // Prefer Google's engine: on phones that ship another TTS engine the
-        // default voice is the robotic one.
-        textToSpeech = if (hasGoogleTtsEngine()) {
-            TextToSpeech(this, listener, GOOGLE_TTS_ENGINE)
+        // Prefer a neural engine: the sherpa-onnx Arabic engine sounds far
+        // better than the built-in voices, then Google's engine, then
+        // whatever the phone defaults to.
+        val engine = preferredTtsEngine()
+
+        activeTtsEngine = engine
+
+        textToSpeech = if (engine != null) {
+            TextToSpeech(this, listener, engine)
         } else {
             TextToSpeech(this, listener)
         }
@@ -252,13 +295,30 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun hasGoogleTtsEngine(): Boolean {
+    private fun hasGoogleTtsEngine(): Boolean = isInstalled(GOOGLE_TTS_ENGINE)
+
+    private fun isInstalled(packageName: String): Boolean {
         return try {
-            packageManager.getPackageInfo(GOOGLE_TTS_ENGINE, 0)
+            packageManager.getPackageInfo(packageName, 0)
             true
         } catch (e: PackageManager.NameNotFoundException) {
             false
         }
+    }
+
+    /**
+     * Best available speech engine: an offline neural engine when one is
+     * installed, else Google's engine, else null for the system default.
+     */
+    private fun preferredTtsEngine(): String? {
+
+        for (engine in NEURAL_TTS_ENGINES) {
+            if (isInstalled(engine)) return engine
+        }
+
+        if (hasGoogleTtsEngine()) return GOOGLE_TTS_ENGINE
+
+        return null
     }
 
     /** Arabic first, then the best available ar voice on the device. */
@@ -299,6 +359,37 @@ class MainActivity : ComponentActivity() {
 
         tts.setSpeechRate(0.98f)
         tts.setPitch(1.0f)
+
+        announceVoiceSetupIfNeeded()
+    }
+
+    /**
+     * Once per launch: if the phone is stuck on a basic voice, say how to get
+     * a natural Arabic one. The app never installs anything by itself.
+     */
+    private fun announceVoiceSetupIfNeeded() {
+
+        if (voiceSetupNoticeShown) return
+
+        val engine = activeTtsEngine ?: ""
+
+        val hasNeural = NEURAL_TTS_ENGINES.any { it == engine }
+        val hasArabicVoice = try {
+            textToSpeech?.voices?.any { voice ->
+                voice.locale.language == "ar" &&
+                    voice.locale.country.equals("EG", ignoreCase = true)
+            } == true
+        } catch (e: Exception) {
+            false
+        }
+
+        if (hasNeural || hasArabicVoice) return
+
+        voiceSetupNoticeShown = true
+
+        showMessage(
+            "صوت الأندرويد الحالي مش فيه عربي مصري. نزّل محرك الصوت المجاني (sherpa-onnx) أو نزّل بيانات صوت العربي من إعدادات الصوت."
+        )
     }
 
     private fun speakFallback(text: String) {
@@ -348,6 +439,21 @@ class MainActivity : ComponentActivity() {
     // ==============================
     // MICROPHONE PERMISSION
     // ==============================
+
+    private fun requestStartupPermissions() {
+
+        checkMicrophonePermission()
+
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+    }
 
     private fun checkMicrophonePermission() {
 
@@ -452,20 +558,19 @@ class MainActivity : ComponentActivity() {
                         if (!spokenText.isNullOrBlank()) {
                             retryDelay = 1200L
 
-                            val actionReply = JarvisActionRouter.handle(
-                                this@MainActivity,
-                                spokenText
-                            )
-
-                            if (actionReply != null) {
-                                // The phone did it. Confirm right away, even
-                                // with no network.
-                                speakText(actionReply)
-                            } else {
-                                sendToServer(
-                                    spokenText + "\n\n" + DEVICE_CAPABILITIES_NOTE
+                            if (
+                                JarvisActionRouter.wantsCamera(spokenText) &&
+                                checkSelfPermission(Manifest.permission.CAMERA) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                pendingCameraCommand = spokenText
+                                cameraPermissionLauncher.launch(
+                                    Manifest.permission.CAMERA
                                 )
+                                return
                             }
+
+                            handleSpokenText(spokenText)
                         } else {
                             scheduleListening(500L)
                         }
@@ -564,6 +669,24 @@ class MainActivity : ComponentActivity() {
             jarvisState = JarvisState.WAITING
 
             scheduleListening(1800L)
+        }
+    }
+
+    /** Routes one spoken command, or sends it to the server. */
+    private fun handleSpokenText(spokenText: String) {
+
+        val actionReply = JarvisActionRouter.handle(
+            this,
+            spokenText
+        )
+
+        if (actionReply != null) {
+            // The phone did it. Confirm right away, even with no network.
+            speakText(actionReply)
+        } else {
+            sendToServer(
+                spokenText + "\n\n" + DEVICE_CAPABILITIES_NOTE
+            )
         }
     }
 
@@ -765,7 +888,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        if (geminiKey.isNotBlank()) {
+        if (geminiKey.isNotBlank() && geminiFailures < 2) {
             requestGeminiAudio(text)
             return
         }
@@ -798,6 +921,8 @@ class MainActivity : ComponentActivity() {
                 if (audio != null && audio.isNotEmpty()) {
                     playJarvisAudio(audio, "audio/wav", text)
                 } else {
+                    geminiFailures++
+
                     if (!geminiWarningShown && geminiStatus != 0) {
                         geminiWarningShown = true
                         showMessage(
