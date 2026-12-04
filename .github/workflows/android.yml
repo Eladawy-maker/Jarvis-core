@@ -7,6 +7,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,3 +46,19 @@ jobs:
           name: JARVIS-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # A release asset is a plain download link: the phone can fetch the .apk
+      # without signing in to GitHub and without unzipping the artifact.
+      - name: Publish APK as a release asset
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="v1.1-build${GITHUB_RUN_ID}"
+          gh release create "$tag" \
+            app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "JARVIS ${tag}" \
+            --notes "Debug APK built from main at ${GITHUB_SHA}." \
+            --latest
