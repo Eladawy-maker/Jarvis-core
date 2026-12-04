@@ -10,6 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -63,6 +68,17 @@ fun JarvisHudScreen(
     formation: Float,
     wakeEnabled: Boolean,
     onToggleWake: () -> Unit,
+    voiceLabel: String,
+    voicePickerOpen: Boolean,
+    voiceEngines: List<Pair<String, String>>,
+    nameSpelling: String,
+    ratePercent: Int,
+    onOpenVoicePicker: () -> Unit,
+    onCloseVoicePicker: () -> Unit,
+    onSelectVoice: (String) -> Unit,
+    onSpellingChange: (String) -> Unit,
+    onCycleRate: () -> Unit,
+    onTestVoice: () -> Unit,
     onInterrupt: () -> Unit
 ) {
 
@@ -217,9 +233,31 @@ fun JarvisHudScreen(
                 onToggle = onToggleWake
             )
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            VoiceRow(
+                label = voiceLabel,
+                accent = accent,
+                onOpen = onOpenVoicePicker
+            )
+
             Spacer(modifier = Modifier.height(12.dp))
 
             HudFooter(state = state, accent = accent, blink = blink)
+        }
+
+        if (voicePickerOpen) {
+            VoicePickerDialog(
+                engines = voiceEngines,
+                nameSpelling = nameSpelling,
+                ratePercent = ratePercent,
+                accent = accent,
+                onSelect = onSelectVoice,
+                onSpellingChange = onSpellingChange,
+                onCycleRate = onCycleRate,
+                onTest = onTestVoice,
+                onDismiss = onCloseVoicePicker
+            )
         }
     }
 }
@@ -330,6 +368,192 @@ private fun HudHeader(
             )
         }
     }
+}
+
+/** Shows which voice JARVIS speaks with; tapping opens the picker. */
+@Composable
+private fun VoiceRow(
+    label: String,
+    accent: Color,
+    onOpen: () -> Unit
+) {
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpen() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+
+        Text(
+            text = "صوت جارفيس",
+            color = HudIce.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+            letterSpacing = 1.sp,
+            fontFamily = FontFamily.Monospace
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Text(
+                text = label,
+                color = accent,
+                fontSize = 9.sp,
+                letterSpacing = 1.sp,
+                fontFamily = FontFamily.Monospace
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .width(30.dp)
+                    .height(22.dp)
+                    .background(HudSteel.copy(alpha = 0.30f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+
+                Text(
+                    text = "…",
+                    color = HudIce,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+/** Lists every engine on the phone and speaks a sample with the chosen one. */
+@Composable
+private fun VoicePickerDialog(
+    engines: List<Pair<String, String>>,
+    nameSpelling: String,
+    ratePercent: Int,
+    accent: Color,
+    onSelect: (String) -> Unit,
+    onSpellingChange: (String) -> Unit,
+    onCycleRate: () -> Unit,
+    onTest: () -> Unit,
+    onDismiss: () -> Unit
+) {
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = HudBlack,
+        title = {
+            Text(
+                text = "صوت جارفيس",
+                color = accent,
+                fontSize = 14.sp,
+                letterSpacing = 1.5.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+
+                Text(
+                    text = "اسم جارفيس بيتنطق إزاي",
+                    color = HudSteel,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = nameSpelling,
+                    onValueChange = onSpellingChange,
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        color = HudIce,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCycleRate() }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+
+                    Text(
+                        text = "السرعة",
+                        color = HudSteel,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+
+                    Text(
+                        text = (if (ratePercent >= 0) "+" else "") + ratePercent + "%",
+                        color = accent,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                engines.forEach { entry ->
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(entry.first) }
+                            .padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+
+                        Text(
+                            text = "▸",
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Text(
+                            text = entry.second,
+                            color = HudIce,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onTest) {
+                Text(
+                    text = "تجربة الصوت",
+                    color = accent,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "قفل",
+                    color = HudSteel,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    )
 }
 
 /**
