@@ -13,7 +13,7 @@ Working prototype. The Android app exists, builds in CI, and can hold a spoken c
 - [x] Interface: cinematic intro plus a particle orb that follows the assistant state (listening / thinking / speaking / waiting), tap to interrupt.
 - [x] Voice input: continuous `ar-EG` speech recognition with automatic restart.
 - [x] Server round trip: transcript sent to the Cloudflare Worker, reply and audio returned.
-- [x] Voice output: plays the returned audio, then the free Edge-TTS service when one is configured, then Android TTS in `ar-EG` (Google engine and the best installed `ar-EG` voice preferred).
+- [x] Voice output: plays the returned audio, then Gemini TTS when a key is configured, then a voicebox Edge-TTS service, then Android TTS in `ar-EG` (Google engine and the best installed `ar-EG` voice preferred).
 - [x] On-device actions through `JarvisActionRouter`: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser.
 - [x] Architecture, roadmap and status documents.
 
