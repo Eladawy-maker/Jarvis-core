@@ -16,19 +16,25 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.widget.Toast
 
 /**
- * Keeps the microphone open while the app is in the background so saying
- * "هاي جارفيس" opens the app and starts a conversation.
+ * Listens for "هاي جارفيس" while the app is in the background, and stops when
+ * it hears "باي جارفيس".
  *
- * Android is strict about microphones: this must run as a foreground service
- * with a permanent notification, and since Android 14 a microphone foreground
- * service can only be started while the app is in the foreground. That is why
- * the service is started from the app and not from a boot receiver.
+ * This is opt-in: [WakeSettings.shouldListen] has to be true, which only
+ * happens when the switch in the app is on and nobody said goodbye. With the
+ * switch off the service stops itself straight away and the microphone is
+ * never touched.
  *
- * The service never listens while the app itself is on screen: [MicGate] hands
- * the microphone to the activity and this service waits. Retries back off so a
- * busy or broken recognizer cannot turn into a restart storm.
+ * Android only allows a microphone foreground service with a permanent
+ * notification, and since Android 14 only while the app is in the foreground,
+ * so the app starts it as it goes to the background.
+ *
+ * The system recogniser is one-shot: it ends after a pause and has to be
+ * started again. Asking it for a long silence window means a single session
+ * covers most of the time, so the microphone is not opened and closed every
+ * couple of seconds.
  */
 class JarvisWakeWordService : Service() {
 
@@ -48,16 +54,22 @@ class JarvisWakeWordService : Service() {
 
     private val gateListener: (Int) -> Unit = { owner ->
 
-        handler.post {
-            when (owner) {
-                MicGate.OWNER_ACTIVITY -> pauseListening()
-                MicGate.OWNER_NONE -> resumeListening()
-            }
+        // Called on the main thread from the activity, so the handover is
+        // immediate: the app takes the microphone and this service is silent
+        // before the app's own recognizer starts.
+        when (owner) {
+            MicGate.OWNER_ACTIVITY -> pauseListening()
+            MicGate.OWNER_NONE -> resumeListening()
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+
+        if (!WakeSettings.shouldListen(this)) {
+            stopSelf()
+            return
+        }
 
         createChannel()
         startAsForeground()
@@ -66,7 +78,6 @@ class JarvisWakeWordService : Service() {
 
         MicGate.register(gateListener)
 
-        // The app may already be on screen when the system recreates us.
         if (!MicGate.isActivityForeground()) {
             resumeListening()
         }
@@ -75,7 +86,11 @@ class JarvisWakeWordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
         if (intent?.action == ACTION_STOP) {
-            pauseListening()
+            sleepAndStop()
+            return START_NOT_STICKY
+        }
+
+        if (!WakeSettings.shouldListen(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -150,8 +165,8 @@ class JarvisWakeWordService : Service() {
         )
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("JARVIS")
-            .setContentText("بيسمع كلمة السر: هاي جارفيس")
+            .setContentTitle("JARVIS بيسمع")
+            .setContentText("قول \"هاي جارفيس\" لفتحه، و\"باي جارفيس\" عشان يقفل الميكروفون")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setContentIntent(openApp)
@@ -161,7 +176,7 @@ class JarvisWakeWordService : Service() {
                         this,
                         android.R.drawable.ic_btn_speak_now
                     ),
-                    "إيقاف",
+                    "إيقاف الاستماع",
                     stop
                 ).build()
             )
@@ -202,6 +217,11 @@ class JarvisWakeWordService : Service() {
 
         if (MicGate.isActivityForeground()) return
 
+        if (!WakeSettings.shouldListen(this)) {
+            stopSelf()
+            return
+        }
+
         handler.removeCallbacks(graceStart)
 
         graceStartPending = true
@@ -238,13 +258,23 @@ class JarvisWakeWordService : Service() {
 
         try {
             recognizer?.cancel()
+            recognizer?.destroy()
         } catch (_: Exception) {
         }
+
+        // No parked instance either: whoever holds the gate is the only
+        // recognizer alive in the process.
+        recognizer = null
     }
 
     private fun startListening() {
 
         if (listening || restartPending || graceStartPending) return
+
+        if (!WakeSettings.shouldListen(this)) {
+            stopSelf()
+            return
+        }
 
         val now = System.currentTimeMillis()
 
@@ -274,7 +304,23 @@ class JarvisWakeWordService : Service() {
             }
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        try {
+            listening = true
+            recognizer?.startListening(buildIntent())
+        } catch (e: Exception) {
+            listening = false
+            MicGate.release(MicGate.OWNER_SERVICE)
+            scheduleRestart(nextBackoff())
+        }
+    }
+
+    /**
+     * One long session instead of a short one that has to be restarted all
+     * the time. The extra silence windows keep the recogniser open through
+     * quiet stretches.
+     */
+    private fun buildIntent(): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
@@ -284,17 +330,19 @@ class JarvisWakeWordService : Service() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                SESSION_SILENCE
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                SESSION_SILENCE
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                1200L
+            )
         }
-
-        try {
-            listening = true
-            recognizer?.startListening(intent)
-        } catch (e: Exception) {
-            listening = false
-            MicGate.release(MicGate.OWNER_SERVICE)
-            scheduleRestart(nextBackoff())
-        }
-    }
 
     private fun scheduleRestart(delay: Long = restartDelay) {
 
@@ -383,7 +431,7 @@ class JarvisWakeWordService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** Returns true when the wake word was heard. */
+    /** Returns true when a phrase was handled. */
     private fun check(results: Bundle?): Boolean {
 
         if (System.currentTimeMillis() < pausedUntil) return false
@@ -393,13 +441,42 @@ class JarvisWakeWordService : Service() {
         ) ?: return false
 
         for (candidate in matches) {
-            if (isWakePhrase(candidate)) {
+
+            if (WakePhrases.isSleep(candidate)) {
+                sleepAndStop()
+                return true
+            }
+
+            if (WakePhrases.isWake(candidate)) {
                 onWakeWord()
                 return true
             }
         }
 
         return false
+    }
+
+    /** "باي جارفيس" or the notification button: microphone off until the app opens. */
+    private fun sleepAndStop() {
+
+        WakeSettings.setSleeping(this, true)
+
+        pausedUntil = Long.MAX_VALUE
+
+        pauseListening()
+
+        handler.removeCallbacksAndMessages(null)
+
+        try {
+            Toast.makeText(
+                this,
+                "قفلت الميكروفون. افتح JARVIS لو عايز تشغله تاني.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
+        }
+
+        stopSelf()
     }
 
     private fun onWakeWord() {
@@ -445,7 +522,7 @@ class JarvisWakeWordService : Service() {
 
         private const val MAX_RESTART_DELAY = 30000L
 
-        private const val QUICK_RESTART_DELAY = 800L
+        private const val QUICK_RESTART_DELAY = 1000L
 
         /** Quiet time after a wake so the service does not hear the app. */
         private const val WAKE_PAUSE = 6000L
@@ -453,7 +530,13 @@ class JarvisWakeWordService : Service() {
         /** Settle time before the service takes the microphone. */
         private const val START_GRACE = 1200L
 
+        /** How long a silence the recogniser should wait out in one session. */
+        private const val SESSION_SILENCE = 25000L
+
         fun start(context: Context) {
+
+            if (!WakeSettings.shouldListen(context)) return
+
             try {
                 val intent = Intent(context, JarvisWakeWordService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -470,26 +553,6 @@ class JarvisWakeWordService : Service() {
                 context.stopService(Intent(context, JarvisWakeWordService::class.java))
             } catch (_: Exception) {
             }
-        }
-
-        /** Tolerant match: "هاي جارفيس", "جارفيس", "Jarvis", "جارفس". */
-        fun isWakePhrase(spokenText: String): Boolean {
-
-            val text = spokenText
-                .lowercase()
-                .replace('أ', 'ا')
-                .replace('إ', 'ا')
-                .replace('آ', 'ا')
-                .replace('ة', 'ه')
-                .replace('ى', 'ي')
-                .replace("ـ", "")
-                .filter { it.isLetter() || it == ' ' }
-
-            return text.contains("جارفيس") ||
-                text.contains("جارفس") ||
-                text.contains("جارفز") ||
-                text.contains("jarvis") ||
-                text.contains("jarviz")
         }
     }
 }
