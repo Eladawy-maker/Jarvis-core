@@ -58,6 +58,9 @@ class MainActivity : ComponentActivity() {
 
     private val networkExecutor = Executors.newSingleThreadExecutor()
 
+    /** Prayer times, weather and the dollar, kept off the chat's queue. */
+    private val liveExecutor = Executors.newSingleThreadExecutor()
+
     @Volatile
     private var activeConnection: HttpURLConnection? = null
 
@@ -109,6 +112,9 @@ class MainActivity : ComponentActivity() {
 
     /** True while the background listener is really alive, for the HUD. */
     private var wakeAlive by mutableStateOf(false)
+
+    /** The three live items on the home screen. */
+    private var liveItems by mutableStateOf<List<String>>(emptyList())
 
     /** True between onStart and onStop: the app owns the microphone then. */
     private var activityVisible = false
@@ -190,6 +196,9 @@ class MainActivity : ComponentActivity() {
 
         /** One retry when the brain's free tier says it is out of tokens. */
         const val MAX_RATE_LIMIT_RETRIES = 1
+
+        /** How often the prayer times, weather and dollar are refreshed. */
+        const val LIVE_REFRESH_MILLIS = 20L * 60L * 1000L
 
         const val DEVICE_CAPABILITIES_NOTE =
             "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
@@ -329,6 +338,7 @@ class MainActivity : ComponentActivity() {
                         state = jarvisState,
                         wakeEnabled = wakeEnabled,
                         wakeAlive = wakeAlive,
+                        liveItems = liveItems,
                         onToggleWake = {
                             toggleBackgroundListening()
                         },
@@ -421,6 +431,11 @@ class MainActivity : ComponentActivity() {
 
         clearWakeNotification()
 
+        refreshLiveData()
+
+        handler.removeCallbacks(liveTick)
+        handler.postDelayed(liveTick, LIVE_REFRESH_MILLIS)
+
         if (callActive) {
 
             setSpeakerphone(callSpeaker)
@@ -459,6 +474,8 @@ class MainActivity : ComponentActivity() {
         MicGate.release(MicGate.OWNER_ACTIVITY)
 
         stopWakeStatusTick()
+
+        handler.removeCallbacks(liveTick)
 
         // The service is already running: it takes the microphone back by
         // itself once the gate is free. Starting it from here would be
@@ -924,6 +941,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val liveTick = object : Runnable {
+        override fun run() {
+            refreshLiveData()
+            handler.postDelayed(this, LIVE_REFRESH_MILLIS)
+        }
+    }
+
+    /** Fetches the live numbers and puts them on the screen. */
+    private fun refreshLiveData() {
+
+        liveExecutor.execute {
+
+            val snapshot = try {
+                LiveData.refresh(this)
+            } catch (_: Exception) {
+                LiveData.cached(this)
+            }
+
+            val items = LiveData.strip(snapshot)
+
+            runOnUiThread {
+                if (!destroyed) {
+                    liveItems = items
+                }
+            }
+        }
+    }
+
     /** Reads whether the background listener is really beating. */
     private fun refreshWakeAlive() {
         wakeAlive = wakeEnabled && WakeStatus.isAlive(this)
@@ -1338,6 +1383,36 @@ class MainActivity : ComponentActivity() {
 
         if (WakePhrases.isSleep(spokenText)) {
             sleepBackgroundListening()
+            return
+        }
+
+        // Prayer times, the weather and the dollar are answered from their own
+        // sources, so the spoken answer matches what the screen shows and the
+        // model is not asked to remember a number.
+        if (LiveAnswers.matches(spokenText)) {
+
+            jarvisState = JarvisState.THINKING
+
+            liveExecutor.execute {
+
+                val answer = try {
+                    LiveAnswers.answer(this, spokenText)
+                } catch (_: Exception) {
+                    ""
+                }
+
+                runOnUiThread {
+
+                    if (destroyed) return@runOnUiThread
+
+                    if (answer.isBlank()) {
+                        sendToServer(spokenText + "\n\n" + DEVICE_CAPABILITIES_NOTE)
+                    } else {
+                        speakText(answer)
+                    }
+                }
+            }
+
             return
         }
 
@@ -2392,6 +2467,7 @@ class MainActivity : ComponentActivity() {
 
         networkExecutor.shutdownNow()
         voiceExecutor.shutdownNow()
+        liveExecutor.shutdownNow()
 
         super.onDestroy()
     }
@@ -2406,6 +2482,7 @@ fun JarvisApp(
     state: JarvisState,
     wakeEnabled: Boolean,
     wakeAlive: Boolean,
+    liveItems: List<String>,
     onToggleWake: () -> Unit,
     voiceLabel: String,
     voicePickerOpen: Boolean,
@@ -2455,6 +2532,7 @@ fun JarvisApp(
         formation = hudProgress,
         wakeEnabled = wakeEnabled,
         wakeAlive = wakeAlive,
+        liveItems = liveItems,
         onToggleWake = onToggleWake,
         voiceLabel = voiceLabel,
         voicePickerOpen = voicePickerOpen,
