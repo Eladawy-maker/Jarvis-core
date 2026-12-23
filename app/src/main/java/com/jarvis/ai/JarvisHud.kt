@@ -217,6 +217,7 @@ fun JarvisHudScreen(
                         spinFast = spinFast,
                         breathe = breathe,
                         wave = wave,
+                        blink = blink,
                         accent = accent
                     )
                 }
@@ -236,6 +237,15 @@ fun JarvisHudScreen(
                 color = accent.copy(alpha = 0.55f + 0.45f * blink),
                 fontSize = 11.sp,
                 letterSpacing = 3.sp,
+                fontFamily = FontFamily.Monospace
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = personaLine(state),
+                color = HudIce.copy(alpha = 0.75f),
+                fontSize = 13.sp,
                 fontFamily = FontFamily.Monospace
             )
 
@@ -847,6 +857,7 @@ private fun DrawScope.drawArcReactor(
     spinFast: Float,
     breathe: Float,
     wave: Float,
+    blink: Float,
     accent: Color
 ) {
 
@@ -1117,6 +1128,18 @@ private fun DrawScope.drawArcReactor(
         center = c
     )
 
+    // The face: two eyes and a mouth inside the core, so the assistant reads
+    // as someone home rather than a gauge.
+    drawJarvisFace(
+        state = state,
+        formation = f,
+        blink = blink,
+        wave = wave,
+        accent = accent,
+        center = c,
+        radius = radius
+    )
+
     // Voice waves while speaking
     if (speaking) {
 
@@ -1308,4 +1331,101 @@ private fun LiveRow(
             )
         }
     }
+}
+
+/**
+ * The face.
+ *
+ * Two eyes and a mouth drawn inside the reactor core. The eyes narrow while it
+ * listens, widen and look up while it thinks, and the mouth moves with the
+ * voice while it speaks, so the state is something he can read at a glance
+ * instead of a colour change.
+ */
+private fun DrawScope.drawJarvisFace(
+    state: JarvisState,
+    formation: Float,
+    blink: Float,
+    wave: Float,
+    accent: Color,
+    center: Offset,
+    radius: Float
+) {
+
+    val f = formation.coerceIn(0f, 1f)
+
+    if (f <= 0.05f) return
+
+    val listening = state == JarvisState.LISTENING
+    val thinking = state == JarvisState.THINKING
+    val speaking = state == JarvisState.SPEAKING
+
+    val eyeY = center.y - radius * 0.10f
+    val eyeOffset = radius * 0.24f
+    val eyeWidth = radius * 0.20f
+
+    // Listening: narrowed and bright. Thinking: open and raised. Waiting: soft.
+    val openness = when {
+        listening -> 0.55f
+        thinking -> 1.05f
+        speaking -> 0.85f
+        else -> 0.70f
+    }
+
+    // A slow blink, driven by the same value the HUD already animates.
+    val lid = (0.55f + 0.45f * blink).coerceIn(0.35f, 1f)
+
+    val eyeHeight = radius * 0.16f * openness * lid
+
+    val eyeColor = when {
+        speaking -> HudGold
+        listening -> accent
+        else -> HudIce
+    }
+
+    for (side in listOf(-1f, 1f)) {
+
+        val x = center.x + side * eyeOffset
+
+        drawOval(
+            color = eyeColor.copy(alpha = 0.88f * f),
+            topLeft = Offset(x - eyeWidth / 2f, eyeY - eyeHeight / 2f),
+            size = Size(eyeWidth, eyeHeight)
+        )
+
+        // A soft glow so the eyes read at a distance.
+        drawOval(
+            color = eyeColor.copy(alpha = 0.20f * f),
+            topLeft = Offset(
+                x - eyeWidth * 0.75f,
+                eyeY - eyeHeight * 0.9f
+            ),
+            size = Size(eyeWidth * 1.5f, eyeHeight * 1.8f)
+        )
+    }
+
+    // The mouth: a line that opens with the voice while speaking.
+    val mouthY = center.y + radius * 0.34f
+    val mouthWidth = radius * 0.46f
+
+    val mouthOpen = if (speaking) {
+        radius * (0.03f + 0.10f * kotlin.math.abs(sin(wave * 3.1f)))
+    } else {
+        radius * 0.012f
+    }
+
+    drawLine(
+        color = eyeColor.copy(alpha = 0.55f * f),
+        start = Offset(center.x - mouthWidth / 2f, mouthY),
+        end = Offset(center.x + mouthWidth / 2f, mouthY),
+        strokeWidth = mouthOpen,
+        cap = StrokeCap.Round
+    )
+}
+
+/** What it says about itself while it does each thing. */
+private fun personaLine(state: JarvisState): String = when (state) {
+    JarvisState.LISTENING -> "قول يا مهند، سامعك"
+    JarvisState.THINKING -> "ثانية واحدة، بفكر"
+    JarvisState.SPEAKING -> "…"
+    JarvisState.WAITING -> "مستني أمرك يا مهند"
 }
