@@ -102,6 +102,14 @@ class MainActivity : ComponentActivity() {
 
     private var recognizerActive = false
 
+    /** True once he actually spoke in the current recognizer session. */
+    private var heardSpeechThisSession = false
+
+    private var networkNoticeShown = false
+
+    /** True while the background listener is really alive, for the HUD. */
+    private var wakeAlive by mutableStateOf(false)
+
     /** True between onStart and onStop: the app owns the microphone then. */
     private var activityVisible = false
 
@@ -170,6 +178,15 @@ class MainActivity : ComponentActivity() {
         val NEURAL_TTS_ENGINES = listOf(
             "com.k2fsa.sherpa.onnx.tts.engine"
         )
+
+        /** How long a silence one recognizer session should wait out. */
+        const val SESSION_SILENCE = 25000L
+
+        /** Gap between sessions: short enough that nobody notices it. */
+        const val SESSION_RESTART = 220L
+
+        /** A session that never calls back is restarted after this. */
+        const val SESSION_WATCHDOG = 45000L
 
         const val DEVICE_CAPABILITIES_NOTE =
             "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
@@ -308,6 +325,7 @@ class MainActivity : ComponentActivity() {
                     JarvisApp(
                         state = jarvisState,
                         wakeEnabled = wakeEnabled,
+                        wakeAlive = wakeAlive,
                         onToggleWake = {
                             toggleBackgroundListening()
                         },
@@ -390,6 +408,16 @@ class MainActivity : ComponentActivity() {
         // word service stays alive but steps aside: no start/stop churn.
         MicGate.acquire(MicGate.OWNER_ACTIVITY)
 
+        // Start the background listener here, while the app is in front.
+        // Android 14+ refuses a microphone foreground service that starts from
+        // the background, and the old code only started it in onStop, so on
+        // this phone it never ran at all.
+        maybeStartWakeWord()
+
+        startWakeStatusTick()
+
+        clearWakeNotification()
+
         if (callActive) {
 
             setSpeakerphone(callSpeaker)
@@ -427,8 +455,11 @@ class MainActivity : ComponentActivity() {
 
         MicGate.release(MicGate.OWNER_ACTIVITY)
 
-        // Only now may a microphone foreground service start (Android 14).
-        maybeStartWakeWord()
+        stopWakeStatusTick()
+
+        // The service is already running: it takes the microphone back by
+        // itself once the gate is free. Starting it from here would be
+        // refused on Android 14+.
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -837,12 +868,26 @@ class MainActivity : ComponentActivity() {
         WakeSettings.setEnabled(this, wakeEnabled)
 
         if (wakeEnabled) {
+
             WakeSettings.setSleeping(this, false)
+
+            JarvisWakeWordService.start(this)
+
+            refreshWakeAlive()
+
+            requestBackgroundPermissions()
+
             speakText(
-                "الاستماع في الخلفية اتفتح. قول هاي جارفيس عشان أنادي، وباي جارفيس عشان أقفله."
+                "الاستماع في الخلفية اتفتح. لو لسه مش شغال، لازم تسمح لجارفيس " +
+                    "إنه يشتغل في الخلفية ومن غير توفير طاقة. " +
+                    "قول هاي جارفيس عشان أنادي، وباي جارفيس عشان أقفله."
             )
         } else {
+
             JarvisWakeWordService.stop(this)
+
+            refreshWakeAlive()
+
             speakText("قفلت الاستماع في الخلفية. الميكروفون مش هيشتغل غير والتطبيق مفتوح.")
         }
     }
@@ -876,6 +921,73 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Reads whether the background listener is really beating. */
+    private fun refreshWakeAlive() {
+        wakeAlive = wakeEnabled && WakeStatus.isAlive(this)
+    }
+
+    private val wakeStatusTick = object : Runnable {
+        override fun run() {
+            refreshWakeAlive()
+            handler.postDelayed(this, 5000L)
+        }
+    }
+
+    private fun startWakeStatusTick() {
+        refreshWakeAlive()
+        handler.removeCallbacks(wakeStatusTick)
+        handler.postDelayed(wakeStatusTick, 5000L)
+    }
+
+    private fun stopWakeStatusTick() {
+        handler.removeCallbacks(wakeStatusTick)
+    }
+
+    private fun clearWakeNotification() {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+                as? android.app.NotificationManager
+            manager?.cancel(JarvisWakeWordService.WAKE_NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * The two things ColorOS needs before a background microphone survives:
+     * the battery optimizer has to leave the app alone, and (on many phones)
+     * the app needs "display over other apps" before it may bring itself to
+     * the front when it hears the wake word.
+     */
+    private fun requestBackgroundPermissions() {
+
+        try {
+            val power = getSystemService(Context.POWER_SERVICE)
+                as? android.os.PowerManager
+
+            if (power?.isIgnoringBatteryOptimizations(packageName) != true) {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + packageName)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + packageName)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun checkMicrophonePermission() {
 
         if (
@@ -895,6 +1007,17 @@ class MainActivity : ComponentActivity() {
     // SPEECH RECOGNIZER
     // ==============================
 
+    /**
+     * One recognizer, reused.
+     *
+     * The system recognizer is a one-shot session: it ends after a stretch of
+     * silence and has to be asked again. The app does ask again, but nothing
+     * about the interface changes when it does: the session boundary is
+     * invisible, the state stays LISTENING, and the next session starts in a
+     * couple of hundred milliseconds. The old loop flipped the state to
+     * "waiting" on every silence and then waited half a second to two seconds,
+     * which is what looked like the microphone opening and closing by itself.
+     */
     private fun initializeSpeechRecognizer() {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -902,119 +1025,223 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (speechRecognizer != null) return
+
         try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-            speechRecognizer = null
-
-            recognizerActive = false
-
-            speechRecognizer =
-                SpeechRecognizer.createSpeechRecognizer(this)
-
-            speechRecognizer?.setRecognitionListener(
-                object : RecognitionListener {
-
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        if (!destroyed) {
-                            jarvisState = JarvisState.LISTENING
-                        }
-                    }
-
-                    override fun onBeginningOfSpeech() {
-                        if (!destroyed) {
-                            jarvisState = JarvisState.LISTENING
-                        }
-                    }
-
-                    override fun onRmsChanged(rmsdB: Float) {}
-
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-
-                    override fun onEndOfSpeech() {
-                        if (!destroyed) {
-                            jarvisState = JarvisState.THINKING
-                        }
-                    }
-
-                    override fun onError(error: Int) {
-
-                        recognizerActive = false
-
-                        if (destroyed) return
-
-                        if (requestInFlight || speechInProgress) {
-                            return
-                        }
-
-                        jarvisState = JarvisState.WAITING
-
-                        val delayTime = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
-
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                            SpeechRecognizer.ERROR_CLIENT -> 1800L
-
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 2500L
-
-                            else -> 1200L
-                        }
-
-                        scheduleListening(delayTime)
-                    }
-
-                    override fun onResults(results: Bundle?) {
-
-                        recognizerActive = false
-
-                        if (destroyed) return
-
-                        val matches = results?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-
-                        val spokenText = matches?.firstOrNull()?.trim()
-
-                        if (!spokenText.isNullOrBlank()) {
-                            retryDelay = 1200L
-
-                            if (
-                                JarvisActionRouter.wantsCamera(spokenText) &&
-                                checkSelfPermission(Manifest.permission.CAMERA) !=
-                                PackageManager.PERMISSION_GRANTED
-                            ) {
-                                pendingCameraCommand = spokenText
-                                cameraPermissionLauncher.launch(
-                                    Manifest.permission.CAMERA
-                                )
-                                return
-                            }
-
-                            handleSpokenText(spokenText)
-                        } else {
-                            scheduleListening(500L)
-                        }
-                    }
-
-                    override fun onPartialResults(
-                        partialResults: Bundle?
-                    ) {}
-
-                    override fun onEvent(
-                        eventType: Int,
-                        params: Bundle?
-                    ) {}
-                }
-            )
-
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer?.setRecognitionListener(recognitionListener)
         } catch (e: Exception) {
+            speechRecognizer = null
             recognizerActive = false
             showMessage("تعذر تشغيل خدمة الميكروفون.")
             scheduleListening(2000L)
         }
     }
+
+    /** Rebuilds the recognizer after the service reported it is unusable. */
+    private fun recreateSpeechRecognizer() {
+
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        speechRecognizer = null
+        recognizerActive = false
+
+        initializeSpeechRecognizer()
+    }
+
+    private val recognitionListener = object : RecognitionListener {
+
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (destroyed) return
+            heardSpeechThisSession = false
+            jarvisState = JarvisState.LISTENING
+        }
+
+        override fun onBeginningOfSpeech() {
+            if (destroyed) return
+            heardSpeechThisSession = true
+            jarvisState = JarvisState.LISTENING
+        }
+
+        override fun onRmsChanged(rmsdB: Float) {}
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {
+            if (destroyed) return
+            // A pause is not an answer. Only show "thinking" when he actually
+            // said something, otherwise the interface flickers on every
+            // silence.
+            if (heardSpeechThisSession) {
+                jarvisState = JarvisState.THINKING
+            }
+        }
+
+        override fun onError(error: Int) {
+
+            recognizerActive = false
+            handler.removeCallbacks(sessionWatchdog)
+
+            if (destroyed) return
+
+            // A reply is on its way: the loop resumes when it finishes.
+            if (requestInFlight || speechInProgress) return
+
+            if (callActive && callMuted) return
+
+            when (error) {
+
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    // The normal end of a quiet session, not a failure.
+                    jarvisState = JarvisState.LISTENING
+                    scheduleListening(SESSION_RESTART)
+                }
+
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    jarvisState = JarvisState.LISTENING
+                    recreateSpeechRecognizer()
+                    scheduleListening(SESSION_RESTART * 2)
+                }
+
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    jarvisState = JarvisState.WAITING
+                    microphonePermissionLauncher.launch(
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                }
+
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                    jarvisState = JarvisState.LISTENING
+                    if (!networkNoticeShown) {
+                        networkNoticeShown = true
+                        showMessage(
+                            "التعرف على الكلام محتاج نت عشان يفهم العربي."
+                        )
+                    }
+                    scheduleListening(1500L)
+                }
+
+                else -> {
+                    jarvisState = JarvisState.LISTENING
+                    scheduleListening(600L)
+                }
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+
+            recognizerActive = false
+            handler.removeCallbacks(sessionWatchdog)
+
+            if (destroyed) return
+
+            val matches = results?.getStringArrayList(
+                SpeechRecognizer.RESULTS_RECOGNITION
+            )
+
+            val spokenText = matches?.firstOrNull()?.trim()
+
+            if (spokenText.isNullOrBlank()) {
+                // Nothing understood: stay in the same loop instead of
+                // stopping and starting.
+                if (!requestInFlight && !speechInProgress) {
+                    jarvisState = JarvisState.LISTENING
+                    scheduleListening(SESSION_RESTART)
+                }
+                return
+            }
+
+            if (
+                JarvisActionRouter.wantsCamera(spokenText) &&
+                checkSelfPermission(Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingCameraCommand = spokenText
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                return
+            }
+
+            handleSpokenText(spokenText)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            // Hearing anything at all is enough to know the session is live.
+            val partial = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+
+            if (!partial.isNullOrBlank()) {
+                heardSpeechThisSession = true
+            }
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    /**
+     * A session that never calls back would leave the app deaf until it is
+     * reopened, so a silent session is cancelled and started again.
+     */
+    private val sessionWatchdog = Runnable {
+
+        if (!recognizerActive) return@Runnable
+
+        recognizerActive = false
+
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+
+        jarvisState = JarvisState.LISTENING
+
+        scheduleListening(SESSION_RESTART)
+    }
+
+    /**
+     * One long session instead of a two second one: the silence windows keep
+     * the recognizer open through the pauses inside a sentence.
+     */
+    private fun recognizerIntent(): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                SESSION_SILENCE
+            )
+
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                SESSION_SILENCE
+            )
+
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                1200L
+            )
+        }
 
     // ==============================
     // START LISTENING
@@ -1054,54 +1281,25 @@ class MainActivity : ComponentActivity() {
 
         try {
 
-            val intent = Intent(
-                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-            ).apply {
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    "ar-EG"
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                    "ar-EG"
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_MAX_RESULTS,
-                    1
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                    false
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_CALLING_PACKAGE,
-                    packageName
-                )
-            }
-
             handler.removeCallbacks(listenRunnable)
+            handler.removeCallbacks(sessionWatchdog)
 
             recognizerActive = true
+            heardSpeechThisSession = false
+
+            // Keep the interface honest: the session is live from here.
             jarvisState = JarvisState.LISTENING
 
-            recognizer.startListening(intent)
+            handler.postDelayed(sessionWatchdog, SESSION_WATCHDOG)
+
+            recognizer.startListening(recognizerIntent())
 
         } catch (e: Exception) {
 
             recognizerActive = false
-            jarvisState = JarvisState.WAITING
-
-            scheduleListening(1800L)
+            handler.removeCallbacks(sessionWatchdog)
+            jarvisState = JarvisState.LISTENING
+            scheduleListening(400L)
         }
     }
 
@@ -1843,7 +2041,8 @@ class MainActivity : ComponentActivity() {
 
         jarvisState = JarvisState.WAITING
 
-        scheduleListening(800L)
+        // Back into the loop quickly: the microphone should feel continuous.
+        scheduleListening(250L)
     }
 
     // ==============================
@@ -2114,6 +2313,7 @@ class MainActivity : ComponentActivity() {
 fun JarvisApp(
     state: JarvisState,
     wakeEnabled: Boolean,
+    wakeAlive: Boolean,
     onToggleWake: () -> Unit,
     voiceLabel: String,
     voicePickerOpen: Boolean,
@@ -2162,6 +2362,7 @@ fun JarvisApp(
         state = state,
         formation = hudProgress,
         wakeEnabled = wakeEnabled,
+        wakeAlive = wakeAlive,
         onToggleWake = onToggleWake,
         voiceLabel = voiceLabel,
         voicePickerOpen = voicePickerOpen,

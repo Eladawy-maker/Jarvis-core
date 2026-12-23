@@ -25,6 +25,15 @@
     <uses-permission android:name="android.permission.FLASHLIGHT" />
 
     <!--
+        Background listening on a phone that optimises apps aggressively:
+        the battery exemption keeps the microphone service alive, and
+        "display over other apps" is what lets the app bring itself to the
+        front when it hears the wake word on Android 10+.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!--
         Android 11+ hides other apps unless they are declared here.
         Without this, getLaunchIntentForPackage() returns null for WhatsApp and
         YouTube and the "open any installed app" command can never match.
@@ -104,6 +113,7 @@
         <service
             android:name=".JarvisWakeWordService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <!-- Decline, from the call notification. -->
