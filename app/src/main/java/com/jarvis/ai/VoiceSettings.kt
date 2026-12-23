@@ -21,6 +21,15 @@ object VoiceSettings {
 
     private const val KEY_SPELLING = "name_spelling"
 
+    private const val KEY_PROVIDER = "voice_provider"
+
+    /** Which free voice out is in use: Edge, Google, or the phone's own. */
+    const val PROVIDER_EDGE = "edge"
+
+    const val PROVIDER_GOOGLE = "google"
+
+    const val PROVIDER_DEVICE = "device"
+
     const val DEFAULT_EDGE_VOICE = "ar-EG-ShakirNeural"
 
     const val DEFAULT_RATE = 8
@@ -29,6 +38,24 @@ object VoiceSettings {
 
     private fun prefs(context: Context) = context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * The voice source he picked. An install from before the picker existed
+     * has an engine package stored, which means the phone's own voice.
+     */
+    fun provider(context: Context): String {
+
+        val stored = prefs(context).getString(KEY_PROVIDER, null)
+
+        if (stored != null && stored.isNotBlank()) return stored
+
+        return if (engine(context) != null) PROVIDER_DEVICE else PROVIDER_EDGE
+    }
+
+    fun setProvider(context: Context, provider: String) {
+
+        prefs(context).edit().putString(KEY_PROVIDER, provider).apply()
+    }
 
     /** The chosen engine package, or null for the device default. */
     fun engine(context: Context): String? =

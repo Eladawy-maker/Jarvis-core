@@ -2,9 +2,11 @@
 package com.jarvis.ai
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
@@ -75,6 +77,26 @@ class MainActivity : ComponentActivity() {
 
     private var voiceRate by mutableStateOf(VoiceSettings.DEFAULT_RATE)
 
+    /** True while a call is up: the call screen replaces the HUD. */
+    private var callActive by mutableStateOf(false)
+
+    private var callReason by mutableStateOf("")
+
+    private var callMuted by mutableStateOf(false)
+
+    private var callSpeaker by mutableStateOf(false)
+
+    private var pendingCallGreeting = false
+
+    /** How many devices are paired, for the devices row in the HUD. */
+    private var deviceStatus by mutableStateOf("جهاز واحد")
+
+    private var deviceDialogOpen by mutableStateOf(false)
+
+    private var devicePairingCode by mutableStateOf("")
+
+    private var deviceExplanation by mutableStateOf("")
+
     private var introFinished = false
     private var destroyed = false
 
@@ -126,6 +148,23 @@ class MainActivity : ComponentActivity() {
 
         /** Set when the wake word service brought the app up. */
         const val EXTRA_WAKE = "com.jarvis.ai.EXTRA_WAKE"
+
+        /** Set when the call screen's Answer button opened the app. */
+        const val EXTRA_CALL_ANSWER = "com.jarvis.ai.EXTRA_CALL_ANSWER"
+
+        const val EXTRA_CALL_REASON = "com.jarvis.ai.EXTRA_CALL_REASON"
+
+        /** The Answer button: open the app with the call already up. */
+        fun callAnswerIntent(context: Context, reason: String): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(EXTRA_CALL_ANSWER, true)
+                putExtra(EXTRA_CALL_REASON, reason)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
 
         // Free, offline neural engines we prefer when the user installed one.
         val NEURAL_TTS_ENGINES = listOf(
@@ -202,6 +241,14 @@ class MainActivity : ComponentActivity() {
 
         val wokeByVoice = intent?.getBooleanExtra(EXTRA_WAKE, false) == true
 
+        val answeredCall = intent?.getBooleanExtra(EXTRA_CALL_ANSWER, false) == true
+
+        deviceStatus = DeviceLink.statusLine(this)
+
+        devicePairingCode = DeviceLink.pairingCode(this)
+
+        deviceExplanation = DeviceLink.pairingExplanation(this)
+
         wakeEnabled = WakeSettings.isEnabled(this)
 
         nameSpelling = VoiceSettings.nameSpelling(this)
@@ -230,12 +277,34 @@ class MainActivity : ComponentActivity() {
             handler.post { requestStartupPermissions() }
         }
 
+        if (answeredCall) {
+            beginCall(intent?.getStringExtra(EXTRA_CALL_REASON) ?: "")
+        }
+
         setContent {
             MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Color.Black
                 ) {
+
+                    if (callActive) {
+
+                        JarvisCallScreen(
+                            mode = CallMode.ACTIVE,
+                            caller = CallRinger.CALLER_NAME,
+                            reason = callReason,
+                            muted = callMuted,
+                            speaker = callSpeaker,
+                            onAnswer = {},
+                            onDecline = { endCall() },
+                            onToggleMute = { toggleCallMute() },
+                            onToggleSpeaker = { toggleCallSpeaker() },
+                            onEnd = { endCall() }
+                        )
+
+                    } else {
+
                     JarvisApp(
                         state = jarvisState,
                         wakeEnabled = wakeEnabled,
@@ -284,8 +353,24 @@ class MainActivity : ComponentActivity() {
                         },
                         onInterrupt = {
                             interruptJarvis()
+                        },
+                        deviceStatus = deviceStatus,
+                        devicePairingCode = devicePairingCode,
+                        deviceExplanation = deviceExplanation,
+                        devicesOpen = deviceDialogOpen,
+                        onOpenDevices = {
+                            deviceStatus = DeviceLink.statusLine(this)
+                            deviceDialogOpen = true
+                        },
+                        onCloseDevices = {
+                            deviceDialogOpen = false
+                        },
+                        onTestRing = {
+                            testRing()
                         }
                     )
+
+                    }
                 }
             }
         }
@@ -304,6 +389,28 @@ class MainActivity : ComponentActivity() {
         // The app itself owns the microphone while it is on screen. The wake
         // word service stays alive but steps aside: no start/stop churn.
         MicGate.acquire(MicGate.OWNER_ACTIVITY)
+
+        if (callActive) {
+
+            setSpeakerphone(callSpeaker)
+
+            if (pendingCallGreeting) {
+
+                pendingCallGreeting = false
+
+                handler.postDelayed({
+                    if (!destroyed && callActive) {
+                        speakText(
+                            if (callReason.isBlank()) {
+                                "أيوه يا مهند، معاك."
+                            } else {
+                                "أيوه يا مهند، معاك. " + callReason
+                            }
+                        )
+                    }
+                }, 700L)
+            }
+        }
 
         startListening()
     }
@@ -331,6 +438,11 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_WAKE, false)) {
             introFinished = true
             requestStartupPermissions()
+        }
+
+        if (intent.getBooleanExtra(EXTRA_CALL_ANSWER, false)) {
+            beginCall(intent.getStringExtra(EXTRA_CALL_REASON) ?: "")
+            introFinished = true
         }
     }
 
@@ -440,6 +552,7 @@ class MainActivity : ComponentActivity() {
         val options = mutableListOf<Pair<String, String>>(
             "edge:" + EdgeTts.SHAKIR to "شاكر — مصري (Edge)",
             "edge:" + EdgeTts.SALMA to "سلمى — مصرية (Edge)",
+            "google:" to "جوجل — عربي مجاني (بدون مفتاح)",
             "tts:" to "صوت الجهاز (الافتراضي)"
         )
 
@@ -459,12 +572,21 @@ class MainActivity : ComponentActivity() {
 
         val edgeVoice = VoiceSettings.edgeVoice(this)
 
-        activeEngineLabel = if (edgeVoice != null) {
-            if (edgeVoice == EdgeTts.SALMA) "سلمى — Edge" else "شاكر — Edge"
-        } else {
-            val chosen = VoiceSettings.engine(this)
-            options.firstOrNull { it.first == "tts:" + (chosen ?: "") }?.second
-                ?: "صوت الجهاز"
+        activeEngineLabel = when (VoiceSettings.provider(this)) {
+
+            VoiceSettings.PROVIDER_GOOGLE -> "جوجل — عربي"
+
+            VoiceSettings.PROVIDER_EDGE -> if (edgeVoice == EdgeTts.SALMA) {
+                "سلمى — Edge"
+            } else {
+                "شاكر — Edge"
+            }
+
+            else -> {
+                val chosen = VoiceSettings.engine(this)
+                options.firstOrNull { it.first == "tts:" + (chosen ?: "") }?.second
+                    ?: "صوت الجهاز"
+            }
         }
     }
 
@@ -472,8 +594,12 @@ class MainActivity : ComponentActivity() {
     private fun selectVoice(id: String) {
 
         if (id.startsWith("edge:")) {
+            VoiceSettings.setProvider(this, VoiceSettings.PROVIDER_EDGE)
             VoiceSettings.setEdgeVoice(this, id.removePrefix("edge:"))
+        } else if (id.startsWith("google:")) {
+            VoiceSettings.setProvider(this, VoiceSettings.PROVIDER_GOOGLE)
         } else {
+            VoiceSettings.setProvider(this, VoiceSettings.PROVIDER_DEVICE)
             val packageName = id.removePrefix("tts:").takeIf { it.isNotBlank() }
             VoiceSettings.setEngine(this, packageName)
             applyLocalEngine(packageName)
@@ -507,6 +633,19 @@ class MainActivity : ComponentActivity() {
     private fun testVoice() {
 
         val sample = "أهلاً يا مهندس، أنا جارفيس. الصوت ده تجربة."
+
+        when (VoiceSettings.provider(this)) {
+
+            VoiceSettings.PROVIDER_GOOGLE -> {
+                requestGoogleAudio(sample)
+                return
+            }
+
+            VoiceSettings.PROVIDER_DEVICE -> {
+                speakFallback(sample)
+                return
+            }
+        }
 
         val edgeVoice = VoiceSettings.edgeVoice(this)
 
@@ -889,6 +1028,9 @@ class MainActivity : ComponentActivity() {
         // service owns the microphone.
         if (!activityVisible) return
 
+        // A muted call is still a call: the microphone stays closed.
+        if (callActive && callMuted) return
+
         if (MicGate.busyFor(MicGate.OWNER_ACTIVITY)) return
 
         MicGate.acquire(MicGate.OWNER_ACTIVITY)
@@ -1210,8 +1352,21 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Egyptian Edge voice first: it is the one he approved. The phone's
-        // own voice is never used behind his back.
+        // The voice he picked. Google's free read-aloud is the second free
+        // source; the phone's own engine is only used when he asked for it.
+        when (VoiceSettings.provider(this)) {
+
+            VoiceSettings.PROVIDER_GOOGLE -> {
+                requestGoogleAudio(text)
+                return
+            }
+
+            VoiceSettings.PROVIDER_DEVICE -> {
+                speakFallback(text)
+                return
+            }
+        }
+
         val edgeVoice = VoiceSettings.edgeVoice(this)
 
         if (edgeVoice != null) {
@@ -1738,6 +1893,159 @@ class MainActivity : ComponentActivity() {
     }
 
     // ==============================
+    // THE CALL
+    // ==============================
+
+    /**
+     * Starts a call that was answered on the call screen: the call layout
+     * takes over and the voice loop starts with a greeting.
+     */
+    private fun beginCall(reason: String) {
+
+        callActive = true
+        callReason = reason
+        callMuted = false
+        callSpeaker = false
+        pendingCallGreeting = true
+        introFinished = true
+
+        requestStartupPermissions()
+    }
+
+    private fun endCall() {
+
+        callActive = false
+        callMuted = false
+        callReason = ""
+
+        setSpeakerphone(false)
+
+        CallRinger.stop(this)
+
+        handler.removeCallbacks(listenRunnable)
+
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+
+        recognizerActive = false
+
+        interruptJarvis()
+    }
+
+    private fun toggleCallMute() {
+
+        callMuted = !callMuted
+
+        if (callMuted) {
+
+            handler.removeCallbacks(listenRunnable)
+
+            try {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+            }
+
+            speechRecognizer = null
+            recognizerActive = false
+
+            if (!speechInProgress) {
+                jarvisState = JarvisState.WAITING
+            }
+
+        } else {
+
+            startListening()
+        }
+    }
+
+    private fun toggleCallSpeaker() {
+
+        callSpeaker = !callSpeaker
+
+        setSpeakerphone(callSpeaker)
+    }
+
+    private fun setSpeakerphone(on: Boolean) {
+
+        try {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return
+
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = on
+
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Rings the phone on purpose so he can check the call screen, the ringtone
+     * and the Answer button without waiting for a reminder.
+     */
+    private fun testRing() {
+
+        if (CallRinger.canUseFullScreenIntent(this) == false) {
+            showMessage(
+                "الرن محتاج صلاحية الشاشة الكاملة. افتحها من الإعدادات اللي هتفتحلك."
+            )
+        }
+
+        showMessage("هيرن عليك بعد ٣ ثواني. اقفل الشاشة عشان تشوف شاشة المكالمة.")
+
+        handler.postDelayed({
+
+            if (destroyed) return@postDelayed
+
+            CallRinger.ring(
+                this,
+                "دي تجربة الرن. لو سمعتها يبقى شغال.",
+                CallRinger.CALLER_NAME
+            )
+        }, 3000L)
+    }
+
+    /** Google's free read-aloud: no key, no account, a second free source. */
+    private fun requestGoogleAudio(text: String) {
+
+        voiceExecutor.execute {
+
+            val spoken = SpeechText.forSpeech(
+                text,
+                VoiceSettings.nameSpelling(this)
+            )
+
+            val audio = GoogleTts.synthesize(spoken, "ar")
+
+            runOnUiThread {
+
+                if (destroyed) return@runOnUiThread
+
+                if (audio != null && audio.isNotEmpty()) {
+                    playJarvisAudio(audio, "audio/mpeg", text)
+                    return@runOnUiThread
+                }
+
+                // Google refused or there is no network: the Edge voice is
+                // the next free source, then Gemini if a key is saved.
+                val edgeVoice = VoiceSettings.edgeVoice(this)
+
+                if (edgeVoice != null) {
+                    requestEdgeAudio(text, edgeVoice)
+                } else if (geminiKey.isNotBlank() && geminiFailures < 2) {
+                    requestGeminiAudio(text)
+                } else {
+                    speechInProgress = false
+                    showMessage(text)
+                    finishSpeaking()
+                }
+            }
+        }
+    }
+
+    // ==============================
     // USER MESSAGES
     // ==============================
 
@@ -1821,7 +2129,14 @@ fun JarvisApp(
     onCycleRate: () -> Unit,
     onTestVoice: () -> Unit,
     onIntroFinished: () -> Unit,
-    onInterrupt: () -> Unit
+    onInterrupt: () -> Unit,
+    deviceStatus: String,
+    devicePairingCode: String,
+    deviceExplanation: String,
+    devicesOpen: Boolean,
+    onOpenDevices: () -> Unit,
+    onCloseDevices: () -> Unit,
+    onTestRing: () -> Unit
 ) {
 
     var introComplete by remember { mutableStateOf(false) }
@@ -1861,6 +2176,13 @@ fun JarvisApp(
         onSpellingChange = onSpellingChange,
         onCycleRate = onCycleRate,
         onTestVoice = onTestVoice,
-        onInterrupt = onInterrupt
+        onInterrupt = onInterrupt,
+        deviceStatus = deviceStatus,
+        devicePairingCode = devicePairingCode,
+        deviceExplanation = deviceExplanation,
+        devicesOpen = devicesOpen,
+        onOpenDevices = onOpenDevices,
+        onCloseDevices = onCloseDevices,
+        onTestRing = onTestRing
     )
 }

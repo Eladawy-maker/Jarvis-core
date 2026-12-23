@@ -81,7 +81,14 @@ fun JarvisHudScreen(
     onSpellingChange: (String) -> Unit,
     onCycleRate: () -> Unit,
     onTestVoice: () -> Unit,
-    onInterrupt: () -> Unit
+    onInterrupt: () -> Unit,
+    deviceStatus: String,
+    devicePairingCode: String,
+    deviceExplanation: String,
+    devicesOpen: Boolean,
+    onOpenDevices: () -> Unit,
+    onCloseDevices: () -> Unit,
+    onTestRing: () -> Unit
 ) {
 
     val transition = rememberInfiniteTransition(label = "hud")
@@ -243,6 +250,24 @@ fun JarvisHudScreen(
                 onOpen = onOpenVoicePicker
             )
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ActionRow(
+                label = "الأجهزة",
+                value = deviceStatus,
+                accent = accent,
+                onOpen = onOpenDevices
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ActionRow(
+                label = "الرن والمكالمة",
+                value = "جرّب",
+                accent = accent,
+                onOpen = onTestRing
+            )
+
             Spacer(modifier = Modifier.height(12.dp))
 
             HudFooter(state = state, accent = accent, blink = blink)
@@ -261,6 +286,16 @@ fun JarvisHudScreen(
                 onCycleRate = onCycleRate,
                 onTest = onTestVoice,
                 onDismiss = onCloseVoicePicker
+            )
+        }
+
+        if (devicesOpen) {
+            DeviceDialog(
+                code = devicePairingCode,
+                explanation = deviceExplanation,
+                deviceName = DeviceLink.thisDeviceName(),
+                accent = accent,
+                onDismiss = onCloseDevices
             )
         }
     }
@@ -1113,4 +1148,121 @@ private fun DrawScope.drawSegmentedRing(
             style = Stroke(width = width, cap = StrokeCap.Round)
         )
     }
+}
+
+/**
+ * One tappable settings line: a label on the right, a value on the left.
+ * The devices row and the ring test row are both this shape.
+ */
+@Composable
+private fun ActionRow(
+    label: String,
+    value: String,
+    accent: Color,
+    onOpen: () -> Unit
+) {
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpen() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+
+        Text(
+            text = label,
+            color = HudIce.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+            letterSpacing = 1.sp,
+            fontFamily = FontFamily.Monospace
+        )
+
+        Text(
+            text = value,
+            color = accent,
+            fontSize = 9.sp,
+            letterSpacing = 1.sp,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+/**
+ * The devices screen: this device's pairing code, and the honest note that
+ * controlling a second device needs a relay that is not built yet.
+ */
+@Composable
+private fun DeviceDialog(
+    code: String,
+    explanation: String,
+    deviceName: String,
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = HudBlack,
+        title = {
+            Text(
+                text = "الأجهزة",
+                color = accent,
+                fontSize = 14.sp,
+                letterSpacing = 1.5.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+
+                Text(
+                    text = "الجهاز ده: $deviceName",
+                    color = HudIce,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "كود الجهاز",
+                    color = HudSteel,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = code,
+                    color = accent,
+                    fontSize = 26.sp,
+                    letterSpacing = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = explanation,
+                    color = HudIce.copy(alpha = 0.75f),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "قفل",
+                    color = accent,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    )
 }
