@@ -76,6 +76,12 @@ class JarvisWakeWordService : Service() {
 
         running = true
 
+        // A heartbeat the app can read: "the switch is on" and "something is
+        // listening" are two different facts on a phone that kills background
+        // work quietly.
+        WakeStatus.beat(this)
+        handler.postDelayed(heartbeat, HEARTBEAT_INTERVAL)
+
         MicGate.register(gateListener)
 
         if (!MicGate.isActivityForeground()) {
@@ -110,6 +116,8 @@ class JarvisWakeWordService : Service() {
     override fun onDestroy() {
 
         running = false
+
+        WakeStatus.stopped(this, "الخدمة اتقفلت")
 
         MicGate.unregister(gateListener)
 
@@ -199,8 +207,22 @@ class JarvisWakeWordService : Service() {
             }
         } catch (e: Exception) {
             // Android 14+ refuses a microphone foreground service that starts
-            // from the background. Better to die quietly than to loop.
+            // from the background. Record why, so the app can say it instead
+            // of pretending the switch worked.
+            WakeStatus.stopped(this, "أندرويد رفض تشغيل الميكروفون في الخلفية")
             stopSelf()
+        }
+    }
+
+    private val heartbeat = object : Runnable {
+
+        override fun run() {
+
+            if (!WakeSettings.shouldListen(this@JarvisWakeWordService)) return
+
+            WakeStatus.beat(this@JarvisWakeWordService)
+
+            handler.postDelayed(this, HEARTBEAT_INTERVAL)
         }
     }
 
@@ -306,6 +328,7 @@ class JarvisWakeWordService : Service() {
 
         try {
             listening = true
+            WakeStatus.beat(this)
             recognizer?.startListening(buildIntent())
         } catch (e: Exception) {
             listening = false
@@ -456,10 +479,59 @@ class JarvisWakeWordService : Service() {
         return false
     }
 
+    /**
+     * A heads-up notification with a full-screen intent, so the wake word is
+     * visible and one tap away even when Android refuses the activity launch.
+     */
+    private fun notifyWake() {
+
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+                as? NotificationManager ?: return
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    WAKE_CHANNEL_ID,
+                    "نداء جارفيس",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "لما تنده جارفيس وهو في الخلفية"
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+
+            val open = PendingIntent.getActivity(
+                this,
+                2,
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_WAKE, true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val builder = Notification.Builder(this, WAKE_CHANNEL_ID)
+                .setContentTitle("جارفيس سمعك")
+                .setContentText("دوس هنا عشان نكمل الكلام")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setFullScreenIntent(open, true)
+                .setCategory(Notification.CATEGORY_CALL)
+
+            manager.notify(WAKE_NOTIFICATION_ID, builder.build())
+
+        } catch (_: Exception) {
+        }
+    }
+
     /** "باي جارفيس" or the notification button: microphone off until the app opens. */
     private fun sleepAndStop() {
 
         WakeSettings.setSleeping(this, true)
+
+        WakeStatus.stopped(this, "اتقفل بأمر منك")
 
         pausedUntil = Long.MAX_VALUE
 
@@ -484,6 +556,11 @@ class JarvisWakeWordService : Service() {
         pausedUntil = System.currentTimeMillis() + WAKE_PAUSE
 
         resetBackoff()
+
+        // Android 10+ stops an app opening a screen from the background, so
+        // the notification is the path that always works; the activity launch
+        // below is the fast path when the phone allows it.
+        notifyWake()
 
         // Hand the microphone over before the app comes up, so the app's own
         // recognizer does not collide with ours.
@@ -517,12 +594,20 @@ class JarvisWakeWordService : Service() {
 
         private const val NOTIFICATION_ID = 42
 
+        /** The wake notification the app cancels when it comes to the front. */
+        const val WAKE_NOTIFICATION_ID = 43
+
+        private const val WAKE_CHANNEL_ID = "jarvis_wake"
+
+        /** How often the service proves it is still alive. */
+        private const val HEARTBEAT_INTERVAL = 15000L
+
         /** Wait before the very first retry, and after every success. */
         private const val MIN_RESTART_DELAY = 2000L
 
         private const val MAX_RESTART_DELAY = 30000L
 
-        private const val QUICK_RESTART_DELAY = 1000L
+        private const val QUICK_RESTART_DELAY = 600L
 
         /** Quiet time after a wake so the service does not hear the app. */
         private const val WAKE_PAUSE = 6000L

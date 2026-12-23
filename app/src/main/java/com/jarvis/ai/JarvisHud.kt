@@ -67,6 +67,7 @@ fun JarvisHudScreen(
     state: JarvisState,
     formation: Float,
     wakeEnabled: Boolean,
+    wakeAlive: Boolean,
     onToggleWake: () -> Unit,
     voiceLabel: String,
     voicePickerOpen: Boolean,
@@ -238,6 +239,7 @@ fun JarvisHudScreen(
 
             WakeToggleRow(
                 enabled = wakeEnabled,
+                alive = wakeAlive,
                 accent = accent,
                 onToggle = onToggleWake
             )
@@ -635,6 +637,7 @@ private fun VoicePickerDialog(
 @Composable
 private fun WakeToggleRow(
     enabled: Boolean,
+    alive: Boolean,
     accent: Color,
     onToggle: () -> Unit
 ) {
@@ -664,10 +667,10 @@ private fun WakeToggleRow(
             Spacer(modifier = Modifier.height(3.dp))
 
             Text(
-                text = if (enabled) {
-                    "MIC LINK ARMED // \"هاي جارفيس\""
-                } else {
-                    "MIC LINK OFF // اضغط للتشغيل"
+                text = when {
+                    !enabled -> "مقفول // اضغط للتشغيل"
+                    alive -> "شغال في الخلفية // قول هاي جارفيس"
+                    else -> "متوقف — محتاج صلاحية من إعدادات الموبايل"
                 },
                 color = HudSteel,
                 fontSize = 8.sp,
@@ -744,10 +747,10 @@ private fun HudFooter(
 }
 
 private fun stateLabel(state: JarvisState): String = when (state) {
-    JarvisState.LISTENING -> "LISTENING"
-    JarvisState.THINKING -> "PROCESSING"
-    JarvisState.SPEAKING -> "RESPONDING"
-    JarvisState.WAITING -> "STANDBY"
+    JarvisState.LISTENING -> "بسمعك // LISTENING"
+    JarvisState.THINKING -> "بفكر // THINKING"
+    JarvisState.SPEAKING -> "بتكلم // SPEAKING"
+    JarvisState.WAITING -> "مستني // STANDBY"
 }
 
 private fun logLine(state: JarvisState): String = when (state) {
@@ -758,7 +761,7 @@ private fun logLine(state: JarvisState): String = when (state) {
 }
 
 private fun footerHint(state: JarvisState): String = when (state) {
-    JarvisState.LISTENING -> "SPEAK NOW"
+    JarvisState.LISTENING -> "اتكلم عادي"
     JarvisState.THINKING -> "STANDBY"
     JarvisState.SPEAKING -> "TAP CORE TO INTERRUPT"
     JarvisState.WAITING -> "SYSTEM IDLE"
