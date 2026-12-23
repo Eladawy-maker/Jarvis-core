@@ -1191,7 +1191,7 @@ class MainActivity : ComponentActivity() {
      */
     private val sessionWatchdog = Runnable {
 
-        if (!recognizerActive) return@Runnable
+        if (!recognizerActive) return
 
         recognizerActive = false
 
