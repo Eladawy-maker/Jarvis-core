@@ -1191,7 +1191,8 @@ class MainActivity : ComponentActivity() {
      */
     private val sessionWatchdog = Runnable {
 
-        if (!recognizerActive) return
+        // Runnable { } is a lambda, so a bare return is not allowed here.
+        if (!recognizerActive) return@Runnable
 
         recognizerActive = false
 
