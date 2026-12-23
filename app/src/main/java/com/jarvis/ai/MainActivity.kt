@@ -221,6 +221,9 @@ class MainActivity : ComponentActivity() {
 
     private var pendingCameraCommand: String? = null
 
+    /** The question being answered, so the turn can be remembered. */
+    private var lastQuestion: String = ""
+
     private var geminiFailures = 0
 
     private var voiceSetupNoticeShown = false
@@ -1386,6 +1389,18 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        // "افتكر إن ..." and "إنت فاكر إيه" are answered here, on the phone.
+        val memoryReply = Memory.handle(
+            this,
+            JarvisActionRouter.normalize(spokenText),
+            spokenText
+        )
+
+        if (memoryReply != null) {
+            speakText(memoryReply)
+            return
+        }
+
         // Prayer times, the weather and the dollar are answered from their own
         // sources, so the spoken answer matches what the screen shows and the
         // model is not asked to remember a number.
@@ -1425,8 +1440,13 @@ class MainActivity : ComponentActivity() {
             // The phone did it. Confirm right away, even with no network.
             speakText(actionReply)
         } else {
+
+            lastQuestion = spokenText
+
             sendToServer(
-                spokenText + "\n\n" + DEVICE_CAPABILITIES_NOTE
+                spokenText +
+                    "\n\n" + DEVICE_CAPABILITIES_NOTE +
+                    "\n\n" + Memory.promptBlock(this)
             )
         }
     }
@@ -1674,6 +1694,10 @@ class MainActivity : ComponentActivity() {
     // ==============================
 
     private fun handleServerReply(reply: ServerReply) {
+
+        if (reply.text.isNotBlank() && lastQuestion.isNotBlank()) {
+            Memory.addTurn(this, lastQuestion, reply.text)
+        }
 
         if (reply.audioBase64.isNotBlank()) {
 
