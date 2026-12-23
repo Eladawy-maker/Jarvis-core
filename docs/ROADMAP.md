@@ -34,9 +34,18 @@
 ## Phase 5: Android Integration
 
 - [x] Permission-based device actions: camera app, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, search, dialing, browser.
-- [ ] Notifications and reminders.
+- [x] Hands-free actions: torch, media keys, do-not-disturb, timers, alarms, WhatsApp messages, navigation, YouTube search.
+- [x] Deep links into the app he asked for, instead of the launcher screen.
+- [x] Reminders and notifications: reminders ring like a call, and survive a reboot.
+- [x] The call screen and the ring (CallStyle notification, full-screen intent, Answer / Decline, mute / speaker / end).
 - [ ] Message sending with explicit confirmation.
 - [ ] Contact-aware calling ("call Mohamed").
+
+## Phase 5b: More Than One Device
+
+- [x] Device identity, a pairing code, a paired-device list.
+- [ ] A relay both devices can reach (needs the Worker source).
+- [ ] An allow-list per device for remote actions.
 
 ## Phase 6: Vision System
 

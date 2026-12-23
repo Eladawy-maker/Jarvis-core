@@ -38,6 +38,12 @@ object JarvisActionRouter {
 
         answerOnly(context, command)?.let { return it }
 
+        // The specific phone actions (torch, media keys, reminders, timers,
+        // deep links) are checked before the loose "open an app by name"
+        // match, so "شغل الأغنية اللي بعدها" does not become "open an app
+        // whose name contains الأغنية".
+        DeviceActions.handle(context, command, spokenText)?.let { return it }
+
         buildIntent(context, command, spokenText)?.let { intent ->
             return launch(context, intent, command)
         }

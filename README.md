@@ -9,14 +9,25 @@ A personal AI assistant for Android, built voice-first and in Egyptian Arabic.
 - **Voice out.** Three steps, in order: the clip the server returns (ElevenLabs), then the free Edge-TTS service (`voicebox-render`, `ar-EG-ShakirNeural`), then Android's own TTS in `ar-EG`. Each step is skipped when the one above it has no audio or fails.
 - **On-device actions.** `JarvisActionRouter` maps spoken commands to Android intents: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser, opening any installed app by name, volume, battery and the time. Matching is normalized (hamza forms, ta marbuta, punctuation and "يا جارفيس" stripped) so different recognizer spellings hit the same command. Device commands run and answer on the phone, with no server round trip, so they work offline and answer instantly.
 - **Interface.** Jetpack Compose: a cinematic intro, then a particle orb that reacts to the current state (listening, thinking, speaking, waiting). Tap to interrupt.
+- **Calls.** JARVIS can ring him: a `CallStyle` notification with a full-screen intent, a looping ringtone and vibration, and a call screen over the lock screen with Answer / Decline. Answering starts the voice loop; while the call is up the screen has mute, speaker and end. See [docs/CALLS.md](docs/CALLS.md).
+- **Reminders that ring.** "فكرني بعد نص ساعة أشرب المية" sets an exact alarm that rings like a call, so the reminder is something he answers instead of a notification he scrolls past.
+- **Hands-free actions.** Torch, media play/pause/next/previous, do-not-disturb, timers, alarms, WhatsApp messages, navigation, YouTube search, and app deep links (Instagram, Facebook, Telegram, Spotify, TikTok, Gmail) — all on the phone, all offline where Android allows it.
+- **More than one device.** Device identity, a six-digit pairing code and a paired-device list, plus an honest account of what a second device still needs. See [docs/DEVICE_LINK.md](docs/DEVICE_LINK.md).
 
 ## Project layout
 
 ```
 app/src/main/java/com/jarvis/ai/
-  MainActivity.kt          UI, voice loop, server calls, audio playback
+  MainActivity.kt          UI, voice loop, server calls, audio playback, call mode
   JarvisActionRouter.kt    Egyptian Arabic command -> Android intent
-docs/                      Architecture, status and roadmap
+  DeviceActions.kt         Torch, media keys, DND, reminders, timers, deep links
+  CallRinger.kt            CallStyle notification, ringtone, vibration
+  CallActivity.kt          The ringing screen over the lock screen
+  JarvisCallScreen.kt      The call UI: name, waveform, mute/speaker/end
+  Reminders.kt             Exact alarms that ring, restored after a reboot
+  DeviceLink.kt            Device identity, pairing code, paired devices
+  GoogleTts.kt             Google's free Arabic read-aloud (no key)
+docs/                      Architecture, calls, voices, devices, status, roadmap
 .github/workflows/         CI: builds a debug APK on every push to main and every PR
 ```
 
@@ -104,6 +115,11 @@ What Android allows and what it does not:
 JARVIS speaks Egyptian Arabic with Microsoft's free Edge read-aloud voices:
 `ar-EG-ShakirNeural` by default, `ar-EG-SalmaNeural` in the picker. No key, no
 account, no card; it needs a network connection.
+
+The picker also has **Google's free Arabic read-aloud** (no key, no account,
+needs a network), which is the fallback when the Edge endpoint refuses. What was
+tested for the offline case, and what the samples sound like, is in
+[docs/VOICES.md](docs/VOICES.md).
 
 - The voice row in the HUD opens the picker: the two Edge voices, the phone's
   own engine, and any engine you installed (such as sherpa-onnx for offline).
