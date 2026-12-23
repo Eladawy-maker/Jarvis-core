@@ -68,6 +68,7 @@ fun JarvisHudScreen(
     formation: Float,
     wakeEnabled: Boolean,
     wakeAlive: Boolean,
+    liveItems: List<String>,
     onToggleWake: () -> Unit,
     voiceLabel: String,
     voicePickerOpen: Boolean,
@@ -191,6 +192,13 @@ fun JarvisHudScreen(
                 items = listOf("PWR  98", "SYN  04", "ARC  7.2"),
                 accent = accent
             )
+
+            if (liveItems.isNotEmpty()) {
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LiveRow(items = liveItems, accent = accent)
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 
@@ -1268,4 +1276,36 @@ private fun DeviceDialog(
             }
         }
     )
+}
+
+/**
+ * Prayer times, the weather and the dollar, straight from their sources.
+ * Three items at most, so it reads at a glance.
+ */
+@Composable
+private fun LiveRow(
+    items: List<String>,
+    accent: Color
+) {
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(accent.copy(alpha = 0.06f))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+
+        items.take(3).forEach { item ->
+
+            Text(
+                text = item,
+                color = HudIce.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                letterSpacing = 0.5.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
 }
