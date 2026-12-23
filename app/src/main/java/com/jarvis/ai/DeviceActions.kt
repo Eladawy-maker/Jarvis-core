@@ -206,7 +206,9 @@ object DeviceActions {
 
     private fun timer(context: Context, command: String): String? {
 
-        val isTimer = command.contains("مؤقت") ||
+        // The router folds hamza, so "مؤقت" arrives as "موقت".
+        val isTimer = command.contains("موقت") ||
+            command.contains("مؤقت") ||
             command.contains("تايمر") ||
             command.contains("عد تنازلي")
 
