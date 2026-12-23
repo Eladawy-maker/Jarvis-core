@@ -12,8 +12,8 @@ android {
         applicationId = "com.jarvis.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         // No secret is compiled into the build. The APK is published as a
         // public download, so a key inside it would leak with it. The optional

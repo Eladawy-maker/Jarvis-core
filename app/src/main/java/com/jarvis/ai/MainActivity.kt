@@ -188,6 +188,9 @@ class MainActivity : ComponentActivity() {
         /** A session that never calls back is restarted after this. */
         const val SESSION_WATCHDOG = 45000L
 
+        /** One retry when the brain's free tier says it is out of tokens. */
+        const val MAX_RATE_LIMIT_RETRIES = 1
+
         const val DEVICE_CAPABILITIES_NOTE =
             "(ملاحظة: إنت جارفيس شغال جوه تطبيق على تليفون المستخدم، والتطبيق بينفذ أوامر الجهاز بنفسه: " +
                 "فتح الكاميرا، الإعدادات، الواي فاي، البلوتوث، المنبه، الخرايط، يوتيوب، واتساب، " +
@@ -1369,6 +1372,113 @@ class MainActivity : ComponentActivity() {
     // SERVER COMMUNICATION
     // ==============================
 
+    private data class HttpOutcome(
+        val code: Int,
+        val body: String,
+        val failure: String?
+    )
+
+    /** One POST to the brain, with the response body kept for the error text. */
+    private fun postChat(requestBody: String): HttpOutcome {
+
+        var connection: HttpURLConnection? = null
+
+        return try {
+
+            connection = URL(serverUrl).openConnection() as HttpURLConnection
+
+            activeConnection = connection
+
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 60000
+            connection.doOutput = true
+            connection.doInput = true
+            connection.useCaches = false
+
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json; charset=UTF-8"
+            )
+
+            connection.setRequestProperty("Accept", "application/json")
+
+            connection.outputStream.use { output ->
+                output.write(requestBody.toByteArray(Charsets.UTF_8))
+                output.flush()
+            }
+
+            val code = connection.responseCode
+
+            val stream = if (code in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+
+            val body = stream
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                ?: ""
+
+            HttpOutcome(code, body, null)
+
+        } catch (e: Exception) {
+
+            HttpOutcome(0, "", e.message ?: "حدث خطأ غير معروف أثناء الاتصال.")
+
+        } finally {
+
+            try {
+                connection?.disconnect()
+            } catch (_: Exception) {
+            }
+
+            if (activeConnection === connection) {
+                activeConnection = null
+            }
+        }
+    }
+
+    /**
+     * The brain runs on a free model tier with a tokens-per-minute cap, so a
+     * few turns in the same minute come back as a rate limit. The reply names
+     * how long the window is, so the app waits that long and asks once more
+     * instead of telling him the server failed.
+     */
+    private fun rateLimitWaitSeconds(body: String): Int? {
+
+        val limited = body.contains("Rate limit", ignoreCase = true) ||
+            body.contains("try again in", ignoreCase = true) ||
+            body.contains("tokens per minute", ignoreCase = true)
+
+        if (!limited) return null
+
+        val match = Regex(
+            "try again in ([0-9]+(?:\\.[0-9]+)?)s",
+            RegexOption.IGNORE_CASE
+        ).find(body)
+
+        val seconds = match?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() ?: 15
+
+        return seconds.coerceIn(3, 30)
+    }
+
+    /** A short Egyptian sentence instead of an HTTP code. */
+    private fun friendlyServerError(code: Int, body: String): String {
+
+        if (rateLimitWaitSeconds(body) != null) {
+            return "السيرفر مزحوم دلوقتي. استنى نص دقيقة وجرب تاني."
+        }
+
+        return when {
+            code >= 500 -> "السيرفر واقع دلوقتي (HTTP $code). جرب تاني بعد شوية."
+            code == 401 || code == 403 -> "السيرفر رافض الطلب (HTTP $code)."
+            code == 0 -> "مفيش نت."
+            else -> "خطأ من السيرفر: HTTP $code"
+        }
+    }
+
     private fun sendToServer(text: String) {
 
         if (destroyed || requestInFlight) return
@@ -1382,123 +1492,104 @@ class MainActivity : ComponentActivity() {
 
         networkExecutor.execute {
 
-            var connection: HttpURLConnection? = null
+            val requestBody = JSONObject()
+                .put("text", text)
+                .toString()
 
-            try {
+            var attempt = 0
+            var errorMessage = "حدث خطأ غير معروف أثناء الاتصال."
 
-                connection =
-                    URL(serverUrl).openConnection() as HttpURLConnection
+            while (attempt <= MAX_RATE_LIMIT_RETRIES) {
 
-                activeConnection = connection
+                val outcome = postChat(requestBody)
 
-                connection.requestMethod = "POST"
-                connection.connectTimeout = 20000
-                connection.readTimeout = 60000
-                connection.doOutput = true
-                connection.doInput = true
-                connection.useCaches = false
-
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=UTF-8"
-                )
-
-                connection.setRequestProperty(
-                    "Accept",
-                    "application/json"
-                )
-
-                val requestBody = JSONObject()
-                    .put("text", text)
-                    .toString()
-
-                connection.outputStream.use { output ->
-                    output.write(
-                        requestBody.toByteArray(Charsets.UTF_8)
-                    )
-                    output.flush()
+                if (outcome.failure != null) {
+                    errorMessage = outcome.failure
+                    break
                 }
 
-                val responseCode = connection.responseCode
+                if (outcome.code in 200..299) {
 
-                val responseStream =
-                    if (responseCode in 200..299) {
-                        connection.inputStream
-                    } else {
-                        connection.errorStream
+                    try {
+
+                        val json = JSONObject(outcome.body)
+
+                        if (!json.optBoolean("success", false)) {
+                            throw Exception(
+                                json.optString(
+                                    "error",
+                                    "السيرفر لم يستطع تنفيذ الطلب."
+                                )
+                            )
+                        }
+
+                        val reply = ServerReply(
+                            text = json.optString("reply", ""),
+                            audioBase64 = json.optString("audioBase64", ""),
+                            audioMimeType = json.optString(
+                                "audioMimeType",
+                                json.optString("mimeType", "audio/mpeg")
+                            ),
+                            audioError = json.optString("audioError", "")
+                        )
+
+                        runOnUiThread {
+
+                            if (destroyed) return@runOnUiThread
+
+                            requestInFlight = false
+                            retryDelay = 1200L
+
+                            handleServerReply(reply)
+                        }
+
+                        return@execute
+
+                    } catch (e: Exception) {
+                        errorMessage = e.message ?: errorMessage
+                        break
+                    }
+                }
+
+                val waitSeconds = rateLimitWaitSeconds(outcome.body)
+
+                if (waitSeconds != null && attempt < MAX_RATE_LIMIT_RETRIES) {
+
+                    attempt++
+
+                    runOnUiThread {
+                        if (!destroyed) {
+                            showMessage(
+                                "السيرفر مزحوم شوية، هستنى " +
+                                    waitSeconds + " ثانية وأجرب تاني."
+                            )
+                        }
                     }
 
-                val response = responseStream
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-                    ?: throw Exception(
-                        "السيرفر لم يرجع أي استجابة. HTTP $responseCode"
-                    )
+                    try {
+                        Thread.sleep(waitSeconds * 1000L)
+                    } catch (_: InterruptedException) {
+                    }
 
-                if (responseCode !in 200..299) {
-                    throw Exception(
-                        "خطأ من السيرفر: HTTP $responseCode"
-                    )
+                    continue
                 }
 
-                val json = JSONObject(response)
+                errorMessage = friendlyServerError(outcome.code, outcome.body)
 
-                if (!json.optBoolean("success", false)) {
-                    throw Exception(
-                        json.optString(
-                            "error",
-                            "السيرفر لم يستطع تنفيذ الطلب."
-                        )
-                    )
-                }
+                break
+            }
 
-                val reply = ServerReply(
-                    text = json.optString("reply", ""),
-                    audioBase64 = json.optString("audioBase64", ""),
-                    audioMimeType = json.optString(
-                        "audioMimeType",
-                        json.optString("mimeType", "audio/mpeg")
-                    ),
-                    audioError = json.optString("audioError", "")
-                )
+            runOnUiThread {
 
-                runOnUiThread {
+                if (destroyed) return@runOnUiThread
 
-                    if (destroyed) return@runOnUiThread
+                requestInFlight = false
 
-                    requestInFlight = false
-                    retryDelay = 1200L
+                jarvisState = JarvisState.WAITING
 
-                    handleServerReply(reply)
-                }
+                showMessage("تعذر الاتصال بجارفيس: $errorMessage")
 
-            } catch (e: Exception) {
-
-                val errorMessage =
-                    e.message ?: "حدث خطأ غير معروف أثناء الاتصال."
-
-                runOnUiThread {
-
-                    if (destroyed) return@runOnUiThread
-
-                    requestInFlight = false
-
-                    jarvisState = JarvisState.WAITING
-
-                    showMessage(
-                        "تعذر الاتصال بجارفيس: $errorMessage"
-                    )
-
-                    scheduleListening(1800L)
-                }
-
-            } finally {
-
-                connection?.disconnect()
-
-                if (activeConnection === connection) {
-                    activeConnection = null
-                }
+                scheduleListening(1800L)
             }
         }
     }

@@ -5,7 +5,7 @@ A personal AI assistant for Android, built voice-first and in Egyptian Arabic.
 ## What works today
 
 - **Voice in.** Continuous speech recognition in `ar-EG` (`SpeechRecognizer`), restarted automatically after each turn.
-- **Brain.** Each transcript is sent to a Cloudflare Worker (`POST /chat`), which returns the reply text plus a base64 audio clip.
+- **Brain.** Each transcript is sent to a Cloudflare Worker (`POST /chat`), which returns the reply text plus a base64 audio clip. When the free model tier answers with its rate limit, the app reads the wait out of the response, waits, and retries once instead of reporting a failure. See [docs/BRAIN.md](docs/BRAIN.md).
 - **Voice out.** Three steps, in order: the clip the server returns (ElevenLabs), then the free Edge-TTS service (`voicebox-render`, `ar-EG-ShakirNeural`), then Android's own TTS in `ar-EG`. Each step is skipped when the one above it has no audio or fails.
 - **On-device actions.** `JarvisActionRouter` maps spoken commands to Android intents: camera, settings, Wi-Fi, Bluetooth, alarms, maps, YouTube, WhatsApp, web search, dialing, browser, opening any installed app by name, volume, battery and the time. Matching is normalized (hamza forms, ta marbuta, punctuation and "يا جارفيس" stripped) so different recognizer spellings hit the same command. Device commands run and answer on the phone, with no server round trip, so they work offline and answer instantly.
 - **Interface.** Jetpack Compose: a cinematic intro, then a particle orb that reacts to the current state (listening, thinking, speaking, waiting). Tap to interrupt.
