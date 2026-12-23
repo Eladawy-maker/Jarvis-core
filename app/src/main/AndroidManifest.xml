@@ -110,6 +110,12 @@
             android:turnScreenOn="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
+        <!-- The first-aid reference, opened from the HUD or by voice. -->
+        <activity
+            android:name=".FirstAidActivity"
+            android:exported="false"
+            android:label="الإسعافات الأولية" />
+
         <service
             android:name=".JarvisWakeWordService"
             android:exported="false"

@@ -401,6 +401,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onTestRing = {
                             testRing()
+                        },
+                        onOpenFirstAid = {
+                            openFirstAid(null)
                         }
                     )
 
@@ -944,6 +947,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Opens the first-aid reference, on the case he asked about. */
+    private fun openFirstAid(caseId: String?) {
+
+        try {
+            startActivity(
+                Intent(this, FirstAidActivity::class.java)
+                    .putExtra(FirstAidActivity.EXTRA_CASE_ID, caseId)
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     private val liveTick = object : Runnable {
         override fun run() {
             refreshLiveData()
@@ -1386,6 +1401,16 @@ class MainActivity : ComponentActivity() {
 
         if (WakePhrases.isSleep(spokenText)) {
             sleepBackgroundListening()
+            return
+        }
+
+        // First aid is answered on the phone and opened on screen: it must
+        // work with no network and no model.
+        val firstAidCase = FirstAid.match(spokenText)
+
+        if (firstAidCase != null) {
+            openFirstAid(firstAidCase.id)
+            speakText(FirstAid.spoken(firstAidCase))
             return
         }
 
@@ -2529,7 +2554,8 @@ fun JarvisApp(
     devicesOpen: Boolean,
     onOpenDevices: () -> Unit,
     onCloseDevices: () -> Unit,
-    onTestRing: () -> Unit
+    onTestRing: () -> Unit,
+    onOpenFirstAid: () -> Unit
 ) {
 
     var introComplete by remember { mutableStateOf(false) }
@@ -2578,6 +2604,7 @@ fun JarvisApp(
         devicesOpen = devicesOpen,
         onOpenDevices = onOpenDevices,
         onCloseDevices = onCloseDevices,
-        onTestRing = onTestRing
+        onTestRing = onTestRing,
+        onOpenFirstAid = onOpenFirstAid
     )
 }
