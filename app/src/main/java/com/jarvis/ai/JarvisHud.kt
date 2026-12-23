@@ -90,7 +90,8 @@ fun JarvisHudScreen(
     devicesOpen: Boolean,
     onOpenDevices: () -> Unit,
     onCloseDevices: () -> Unit,
-    onTestRing: () -> Unit
+    onTestRing: () -> Unit,
+    onOpenFirstAid: () -> Unit
 ) {
 
     val transition = rememberInfiniteTransition(label = "hud")
@@ -286,6 +287,15 @@ fun JarvisHudScreen(
                 value = "جرّب",
                 accent = accent,
                 onOpen = onTestRing
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ActionRow(
+                label = "الإسعافات الأولية",
+                value = "١٣ حالة",
+                accent = accent,
+                onOpen = onOpenFirstAid
             )
 
             Spacer(modifier = Modifier.height(12.dp))
